@@ -11,6 +11,10 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from core.link_paths import LinkPathObservation
 
 from core.file_observation import (
     DirectoryObservation, FileObservation, ObjectIdentity, TreeObservation,
@@ -31,7 +35,7 @@ class ContentState:
 
 @dataclass(frozen=True)
 class FixedEffect:
-    before: FileObservation | TreeObservation
+    before: "FileObservation | TreeObservation | LinkPathObservation"
     after: ContentState
 
 
@@ -47,7 +51,7 @@ class FixedUnit:
 @dataclass(frozen=True)
 class ProtectionObject:
     object_id: str
-    before: FileObservation | TreeObservation
+    before: "FileObservation | TreeObservation | LinkPathObservation"
     original: ContentState
     file_times: tuple
 

@@ -73,7 +73,7 @@ def create_entry_row(
     parent, label_text, text_var, *, commits, config, field, page,
     browse_command=None, open_command=None, open_fields=None,
     label_width=10, history_key=None, tooltip_text=None, value_normalizer=None,
-    on_accepted=None,
+    on_accepted=None, path_check=None, path_dependencies=(),
 ):
     row = styled_frame(parent, bg=THEME["bg_panel"])
     row.pack(fill="x", pady=4)
@@ -96,6 +96,12 @@ def create_entry_row(
     if history_key:
         entry._history_plugin = EntryHistoryPlugin(
             parent, entry, text_var, binding, commits, history_key,
+        )
+
+    if path_check is not None:
+        from ui.realtime_input import EntryPathFeedback
+        entry._path_feedback = EntryPathFeedback(
+            entry, text_var, path_check, path_dependencies,
         )
 
     if browse_command:

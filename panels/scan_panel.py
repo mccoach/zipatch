@@ -11,6 +11,7 @@ from ui.output_path import create_output_path_row
 from core.exclusion_rules import PreparedExclusions
 from panels.base_panel import BasePanel
 from services.scan_service import panoramic_scan
+from services.path_inputs import check_source_directory
 from ui.dialogs import edit_exclude_settings, edit_extra_text_settings
 from ui.theme import styled_button, styled_frame
 from ui.page_settings import create_page_settings
@@ -31,6 +32,7 @@ class ScanPanel(BasePanel):
             field="source_folder", page=self.config_key,
             history_key="scan.source_folder",
             value_normalizer=normalize_windows_display_path,
+            path_check=check_source_directory,
             browse_command=lambda: browse_folder(
                 self.source_folder, parent=self.root, commits=self.commits,
                 history_key="scan.source_folder",
@@ -124,7 +126,7 @@ class ScanPanel(BasePanel):
                 preamble_text=cfg["preamble_text"], ending_text=cfg["ending_text"],
                 include_size=cfg["include_size"], include_date=cfg["include_date"],
                 show_actual_path=cfg["show_actual_path"],
-                log_func=self.log,
+                log_func=self.log, progress_func=self.progress,
             )
         except (OSError, ValueError) as error:
             self.handle_error("全景扫描", error)

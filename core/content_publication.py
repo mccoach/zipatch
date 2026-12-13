@@ -374,13 +374,22 @@ def _prepare_staged(
         return artifact
     finally:
         if not completed and temporary is not None and owned_identity is not None:
+            primary_error = sys.exception()
             try:
                 _remove_owned(temporary, owned_identity)
             except (OSError, ValueError) as cleanup_error:
-                print(
-                    f"[不完整成果清理失败] {temporary}：{cleanup_error}",
-                    file=sys.stderr,
+                message = (
+                    "【不完整成果清理失败】\n"
+                    f"位置：{temporary}\n阶段：完整成果准备失败后的自有暂存清理\n"
+                    f"错误类型：{type(cleanup_error).__name__}\n"
+                    f"原因：{cleanup_error}\n"
+                    "残余保留，未清理正式工作目标，不自动重试。"
                 )
+                print(message, file=sys.stderr)
+                if primary_error is not None:
+                    primary_error.add_note(message)
+                else:
+                    raise OSError(message) from cleanup_error
 
 
 def prepare_content_artifact(
@@ -657,11 +666,11 @@ def publish_content(artifact):
 
 
 def cleanup_content_artifact(artifact):
-    """执行所属流程退出时的统一暂存政策，不清理正式工作目标。
+    """执行所属流程退出时的统一暂存政策，不清理工作目标。
 
-    返回True表示无需继续持有待清理成果；False表示应急必须保留，
-    或清理未完成。显式取消、内部编号材料的取消资格不由本函数授予。
-    清理故障不覆盖所属主异常，完整硬链接应急不因finally丢失。
+    已尝试发布的应急按原政策保留，False不表示发生新的清理错误。
+    真实清理失败与已有主异常同时保留；没有主异常时自然传播，
+    不能只打印到stderr后让所属流程报告完整成功。
     """
     if artifact is None:
         return True
@@ -671,12 +680,19 @@ def cleanup_content_artifact(artifact):
         return True
     if artifact._lifecycle == "attempted":
         return False
+    primary_error = sys.exception()
     try:
         dispose_content_artifact(artifact)
     except (OSError, ValueError) as error:
-        print(
-            f"[自有内容成果清理未完成] {artifact.path}：{error}",
-            file=sys.stderr,
+        message = (
+            "【自有内容成果清理未完成】\n"
+            f"位置：{artifact.path}\n阶段：退出时清理未发布的自有成果\n"
+            f"错误类型：{type(error).__name__}\n原因：{error}\n"
+            "没有删除正式工作目标；残余未确认清理，不自动重试。"
         )
-        return False
+        print(message, file=sys.stderr)
+        if primary_error is not None:
+            primary_error.add_note(message)
+            return False
+        raise OSError(message) from error
     return True

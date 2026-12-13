@@ -3,6 +3,7 @@
 """预演报告只表达本次检查事实，不把所有整包失败统称为冲突。"""
 
 from core.constants import PATCH_PROTOCOL_DESCRIPTION
+from core.result_text import render_result_lines
 
 
 def format_patch_preview(
@@ -149,4 +150,4 @@ def format_patch_preview(
             "回滚失败明确提示，不保证断电或强制结束后的自动恢复。",
         ))
 
-    return "\n".join(lines)
+    return render_result_lines(lines)

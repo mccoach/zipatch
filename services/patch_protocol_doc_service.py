@@ -1,10 +1,16 @@
 # -*- coding: utf-8 -*-
 
+"""两个协议的明确内置来源；运行时不读取外部Markdown。"""
+
 import importlib
 import sys
 from dataclasses import dataclass
 
-import services.patch_protocol_doc as patch_protocol_doc
+
+PROTOCOL_MODULES = {
+    "text": "services.patch_protocol_doc",
+    "excel": "services.excel_protocol_doc",
+}
 
 
 @dataclass
@@ -15,28 +21,15 @@ class PatchProtocolDoc:
     updated_at: str
 
 
-def get_patch_protocol_doc():
-    """
-    获取运行时内置协议文档。
-
-    运行时唯一真相源是 services.patch_protocol_doc：
-    - 不读取外部 md；
-    - 不依赖 assets；
-    - 不依赖 PyInstaller data 文件；
-    - 保证封装 exe 后稳定可显示。
-
-    开发模式下允许用户把 Markdown 同步写入 patch_protocol_doc.py。
-    为了让同一进程内重新打开弹窗也能看到刚写入的新内容，
-    源码运行时每次读取前 reload 一次该模块。
-    """
-    module = patch_protocol_doc
-
+def get_patch_protocol_doc(doc_kind="text"):
+    if type(doc_kind) is not str or doc_kind not in PROTOCOL_MODULES:
+        raise ValueError("协议类别必须为text或excel")
+    module = importlib.import_module(PROTOCOL_MODULES[doc_kind])
     if not bool(getattr(sys, "frozen", False)):
-        module = importlib.reload(patch_protocol_doc)
-
+        module = importlib.reload(module)
     return PatchProtocolDoc(
-        content=module.PATCH_PROTOCOL_DOC_TEXT,
-        source_path=module.PATCH_PROTOCOL_DOC_SOURCE_PATH,
-        source_sha256=module.PATCH_PROTOCOL_DOC_SOURCE_SHA256,
-        updated_at=module.PATCH_PROTOCOL_DOC_UPDATED_AT,
+        module.PATCH_PROTOCOL_DOC_TEXT,
+        module.PATCH_PROTOCOL_DOC_SOURCE_PATH,
+        module.PATCH_PROTOCOL_DOC_SOURCE_SHA256,
+        module.PATCH_PROTOCOL_DOC_UPDATED_AT,
     )

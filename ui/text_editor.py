@@ -531,6 +531,15 @@ class TextEditorController:
         self.refresh_matches()
 
     def hide_search_bar(self, event=None):
+        if event is not None:
+            from ui.window_manager import close_top_popup, exit_registered_popup
+
+            root = self.text_widget._root()
+            if exit_registered_popup(root) is not None:
+                # Esc由输入框收到时，登记浮窗优先于本框查找栏。
+                # 一次只关闭栈顶窗；下一次Esc再处理下一层或查找栏。
+                close_top_popup(root)
+                return "break"
         if self.search_bar.winfo_manager():
             self.invalidate_current_match()
             self.search_bar.pack_forget()

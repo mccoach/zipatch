@@ -159,9 +159,14 @@ class BasePanel(tk.Frame):
         self.cfg = self.config_data[self.config_key]
         self.commits = app.commits
         self.log = app.log
-        self.set_status = app.status_var.set
+        self.set_status = app.progress
         self.build()
         protect_page_controls(self)
+
+    @property
+    def progress(self):
+        """新业务只在开启时取得进度回调，关闭时跳过上游文案生成。"""
+        return self.app.progress if self.app.progress_log.enabled else None
 
     def build(self):
         raise NotImplementedError
@@ -175,7 +180,29 @@ class BasePanel(tk.Frame):
         return self.commits.prepare_business(self.config_key, fields, parent)
 
     def handle_error(self, title, error, parent=None):
+        from traceback import format_exception
+
         status = publication_failure_title(error) or "执行流程未完整结束"
         self.set_status(status)
-        self.log(f"{title}：{status}：{error}")
-        safe_show_error(status, str(error), parent=parent or self.root)
+        if isinstance(error, str):
+            description = error
+            detail = error
+        else:
+            description = str(error)
+            notes = getattr(error, "__notes__", ())
+            if notes:
+                description += (
+                    "\n\n【同次失败的附加说明】\n" + "\n".join(notes)
+                )
+            detail = "".join(format_exception(
+                type(error), error, error.__traceback__,
+            ))
+        self.log(
+            f"【{title}正式失败报告】\n状态：{status}\n"
+            "失败及真实调用位置：\n" + detail
+        )
+        safe_show_error(
+            status,
+            description + "\n\n完整异常链和调用位置保留在运行日志。",
+            parent=parent or self.root,
+        )

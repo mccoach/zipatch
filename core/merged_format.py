@@ -76,28 +76,17 @@ def validate_output_settings(section_name, settings):
 
 CONTAINER_PREFIX = "ZIPATCH_MERGED:"
 CONTAINER_END_PREFIX = "ZIPATCH_MERGED_END:"
-CONTAINER_VERSION = 2
 _CONTAINER_TOKEN = re.compile(r"[0-9A-Za-z]{2}")
-_LEGACY_CONTAINER_TOKEN = re.compile(r"[0-9a-f]{32}")
-
-
-def _container_token_version(token):
-    if type(token) is str:
-        if _CONTAINER_TOKEN.fullmatch(token) is not None:
-            return CONTAINER_VERSION
-        if _LEGACY_CONTAINER_TOKEN.fullmatch(token) is not None:
-            return 1
-    raise ValueError("容器标识必须是两位字母数字；旧版仅接受32位小写十六进制")
 
 
 def container_marker_lines(token, start_label, end_label):
-    """新格式直接追加两位标识；旧格式仅保留读取能力。"""
-    version = _container_token_version(token)
+    """唯一现行格式；两位标识直接接在首尾标签后面。"""
+    if type(token) is not str or _CONTAINER_TOKEN.fullmatch(token) is None:
+        raise ValueError("容器标识必须是两位字母数字")
     validate_markers(start_label, end_label)
-    suffix = token if version == CONTAINER_VERSION else " [" + token + "]"
     return (
-        start_label + suffix,
-        end_label + suffix,
+        start_label + token,
+        end_label + token,
         CONTAINER_END_PREFIX + token,
     )
 
@@ -105,12 +94,9 @@ def container_marker_lines(token, start_label, end_label):
 def encode_container_declaration(token, start_label, end_label):
     import json
 
-    if _container_token_version(token) != CONTAINER_VERSION:
-        raise ValueError("新成果只生成两位标识的version 2容器")
     container_marker_lines(token, start_label, end_label)
     return CONTAINER_PREFIX + json.dumps(
         {
-            "version": CONTAINER_VERSION,
             "token": token,
             "start_label": start_label,
             "end_label": end_label,
@@ -149,13 +135,12 @@ def decode_container_declaration(line):
         raise ValueError(f"合并容器声明无法解析：{error}") from error
     if (
         type(value) is not dict
-        or set(value) != {"version", "token", "start_label", "end_label"}
-        or type(value["version"]) is not int
-        or value["version"] not in (1, CONTAINER_VERSION)
+        or set(value) != {"token", "start_label", "end_label"}
     ):
-        raise ValueError("合并容器声明版本或字段集合非法")
-    if _container_token_version(value["token"]) != value["version"]:
-        raise ValueError("合并容器声明版本与边界标识不匹配")
+        raise ValueError(
+            "合并容器声明必须且只能包含token、start_label、end_label；"
+            "不接受带version字段的旧声明"
+        )
     container_marker_lines(
         value["token"], value["start_label"], value["end_label"],
     )
@@ -317,12 +302,7 @@ def parse_merge_blocks(full_text):
     start_marker, end_marker, container_end = container_marker_lines(
         token, start_label, end_label,
     )
-    section_suffix = (
-        re.escape(token)
-        if _container_token_version(token) == CONTAINER_VERSION else
-        r" \[" + re.escape(token) + r"\]"
-    )
-    section = re.compile(r"---第([0-9]+)个文件---" + section_suffix)
+    section = re.compile(r"---第([0-9]+)个文件---" + re.escape(token))
     blocks = []
     state = "SEEK_SECTION"
     section_number = None

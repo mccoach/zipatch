@@ -10,7 +10,9 @@ from core.constants import THEME
 from core.path_validation import normalize_windows_display_path, strip_outer_quotes
 from core.recovery_paths import checked_chain
 from core.time_utils import current_timestamp_text
+from core.result_text import append_result_record, build_result_section
 from panels.base_panel import BasePanel
+from services.path_inputs import check_restore_source, check_restore_backup
 from ui.backup_restore import (
     open_last_backup_folder, open_restore_source, run_backup_restore,
 )
@@ -18,7 +20,7 @@ from ui.dialogs import create_managed_text_box
 from ui.message_dialogs import safe_show_error
 from ui.operation_lock import locked_page
 from ui.page_settings import create_page_settings
-from ui.text_editor import get_text_value, replace_text_preserve_view
+from ui.text_editor import replace_text_preserve_view
 from ui.theme import styled_button, styled_frame
 from ui.widgets import (
     browse_folder, create_entry_row,
@@ -55,6 +57,7 @@ class BackupRestorePanel(BasePanel):
             field="restore_source_dir", page=self.config_key,
             history_key="backup_restore.restore_source_dir",
             value_normalizer=normalize_windows_display_path,
+            path_check=check_restore_source,
             browse_command=lambda: browse_folder(
                 self.restore_source_dir,
                 "选择包含 recovery.json 和 backup.complete 的备份任务文件夹",
@@ -71,6 +74,7 @@ class BackupRestorePanel(BasePanel):
             field="backup_dir", page=self.config_key,
             history_key="backup_restore.backup_dir",
             value_normalizer=normalize_windows_display_path,
+            path_check=check_restore_backup,
             browse_command=lambda: browse_folder(
                 self.backup_dir, "选择还原前备份位置",
                 parent=self.root, commits=self.commits,
@@ -157,18 +161,20 @@ class BackupRestorePanel(BasePanel):
         if self.commits.operation_depth:
             return False
         return self.commits.submit_values(
-            self.cfg, {"last_result_text": get_text_value(self.result_text)},
+            self.cfg, {
+                "last_result_text": self.commits.read_text(
+                    self.result_text, preserve_trailing_newlines=True,
+                ),
+            },
             self.root,
         ).request_satisfied
 
     def record_backup_restore_result(self, text, updates, outcome):
-        section = (
-            "=" * 60 + "\n"
-            f"【{current_timestamp_text()}｜{outcome}】\n"
-            + "=" * 60 + "\n" + text
+        section = build_result_section(
+            f"{current_timestamp_text()}｜{outcome}", text,
         )
         history = self.cfg["last_result_text"]
-        final = self.display_result(history + "\n\n" + section if history else section)
+        final = self.display_result(append_result_record(history, section))
         if "restore_source_dir" in updates:
             self.restore_source_dir.set(updates["restore_source_dir"])
             self.restore_source_entry._config_binding.dirty = False

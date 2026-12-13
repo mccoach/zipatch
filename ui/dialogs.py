@@ -387,6 +387,7 @@ def create_managed_text_box(
     text._title_tools = tools
     if show_statistics and not readonly:
         TextStatistics(text, title_row)
+
     return text
 
 

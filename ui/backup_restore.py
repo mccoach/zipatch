@@ -95,7 +95,7 @@ def show_restore_preview(panel, preview):
             dialog.destroy()
 
 
-def _prepare_preview(config, *, select_restore_scope):
+def _prepare_preview(config, *, select_restore_scope, progress_func):
     source = resolve_restore_source(config)
     protection_directory = strip_outer_quotes(config["backup_dir"])
     if not protection_directory or not Path(protection_directory).is_absolute():
@@ -107,6 +107,7 @@ def _prepare_preview(config, *, select_restore_scope):
         backup_dir=protection_directory,
         backup_project_root=str(source.parent),
         select_restore_scope=select_restore_scope,
+        progress_func=progress_func,
     )
 
 
@@ -135,7 +136,7 @@ def run_backup_restore(panel, config, *, execute):
                 from ui.restore_scope import make_recovery_selector
 
                 preview = _prepare_preview(
-                    config,
+                    config, progress_func=panel.progress,
                     select_restore_scope=make_recovery_selector(
                         panel.root, panel.commits,
                     ),

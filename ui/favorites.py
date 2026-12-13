@@ -12,7 +12,7 @@ from ui.theme import styled_entry, styled_frame
 from ui.widgets import add_tooltip
 from ui.window_manager import (
     register_popup, unregister_popup, close_registered_popup,
-    restore_editor_interaction, take_modal_control,
+    restore_editor_interaction, take_modal_control, activate_popup,
 )
 
 
@@ -212,6 +212,13 @@ class FavoriteTextBoxController:
         self.popup = None
         self.button = title_bar_button(title_row, "收藏", self.toggle_popup)
         self.button.pack(side="right", padx=(0, 6))
+        text_widget.bind("<Destroy>", self.on_text_destroyed, add="+")
+
+    def on_text_destroyed(self, event):
+        if event.widget is self.text_widget:
+            # 所属编辑控件已经销毁，浮窗失去有效使用对象。
+            # 生命周期清理不归还焦点、不改写收藏或正文。
+            self.close_popup()
 
     def favorites(self):
         return self.commits.manager.config_data["favorites"][self.favorite_key]
@@ -247,7 +254,7 @@ class FavoriteTextBoxController:
             else:
                 # 保留原窗口与当前输入上下文，不激活正文所属窗口，
                 # 避免 Windows 将仍存活的收藏浮窗遮到其后面。
-                self.popup.lift(self.text_widget.winfo_toplevel())
+                activate_popup(self.popup)
 
     def save_current_text_as_favorite(self):
         if not self.can_edit():
@@ -297,9 +304,13 @@ class FavoriteTextBoxController:
     def load_favorite(self, value):
         if not self.can_edit():
             return False
+        # 回填先完成浮窗关闭；随后才进入正文修改的操作保护。
+        # 不能在operation期间被关闭许可拒绝后仍继续回填。
+        if self.popup is not None and not close_registered_popup(
+            self.popup, restore_focus=False, trigger="favorite_load",
+        ):
+            return False
         with self.interaction():
-            if self.popup is not None:
-                close_registered_popup(self.popup, restore_focus=False)
             replace_text_keep_undo(self.text_widget, value["content"])
             self.content_completed(value["content"])
             return True
@@ -373,7 +384,7 @@ class FavoriteTextBoxController:
         if not self.can_edit():
             return
         if self.popup is not None:
-            close_registered_popup(self.popup, restore_focus=False)
+            close_registered_popup(self.popup, trigger="favorite_button")
         else:
             self.show_popup()
 
@@ -470,7 +481,6 @@ class FavoriteTextBoxController:
             return
         owner = self.text_widget.winfo_toplevel()
         owner.update_idletasks()
-        opening_focus = owner.focus_displayof()
         popup = tk.Toplevel(owner)
         popup.withdraw()
         self.popup = popup
@@ -486,13 +496,15 @@ class FavoriteTextBoxController:
         ).pack(fill="x", padx=8, pady=6)
         self.render_popup(popup)
         self.position_popup(popup)
-        guards = [self.button, self.text_widget]
-        if opening_focus is not None and opening_focus.winfo_toplevel() is owner:
-            guards.append(opening_focus)
         register_popup(
             popup, self.close_popup, focus_on_register=False,
-            close_on_focus_out=True, focus_guard_widgets=guards,
+            close_on_focus_out=True,
             dismissal_allowed=lambda: not self.commits.operation_depth,
+            return_widget=self.text_widget,
+            report=getattr(self.text_widget._root(), "_zipatch_popup_report", None),
         )
         popup.deiconify()
         popup.lift(owner)
+        # 明确打开取得原生键盘交互，不依赖销毁窗口留下的Tk焦点记录。
+        # 点击正文仍属于离开浮窗；不改变insert、选区或撤销责任。
+        activate_popup(popup)

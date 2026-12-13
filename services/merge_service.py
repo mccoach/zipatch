@@ -241,7 +241,7 @@ def write_merge_file(
 
     output_rules=None, match_root=None,
     enumeration_accesses=(), ignored_entries=(), show_actual_path=True,
-    source_link_counts=(),
+    source_link_counts=(), progress_func=None,
 ):
     """消费已形成来源清单及固定输出，完整生成后才发布。"""
     if not isinstance(expected_output, FileObservation):
@@ -389,8 +389,12 @@ def write_merge_file(
 
     def collect_blocks(container):
         nonlocal total, excluded_count, read_failure_count, reference_count
-        for entry, access in file_plan:
+        for number, (entry, access) in enumerate(file_plan, 1):
             source_path = entry["path"]
+            if progress_func is not None:
+                progress_func(
+                    f"合并入口 {number}/{len(file_plan)}：{source_path}"
+                )
             recheck_link_path(access)
 
             actual_source = access.actual_path
@@ -628,7 +632,7 @@ def merge_files(
     preamble_text, ending_text, code_header_line, code_footer_line,
     log_func=None, *, normalize_text_newlines=False, record_file_mtime=True,
     output_rules=None, select_source_links=None, authorize_merge_scope=None,
-    show_actual_path=True,
+    show_actual_path=True, progress_func=None,
 ):
     """全部源目录共用一次节点决定、名称枚举及成果发布。
 
@@ -658,6 +662,10 @@ def merge_files(
     if normalize_text_newlines:
         validate_file_rules(output_rules)
 
+    if progress_func is not None:
+        if not callable(progress_func):
+            raise TypeError("合并进度回调必须可调用")
+        progress_func("合并：准备来源规则及固定范围")
     expected = observe_file(output_file, include_digest=True)
     cancel = Event()
     traversal = SourceTraversal(
@@ -701,10 +709,19 @@ def merge_files(
                         windows_path_key(path), root.nominal_path,
                     )
 
-    plan = [entry for current in plans for entry in current]
+    # 文件夹来源允许重叠；同一名义文件只保留首次位置及首次源根归属。
+    # 不按实际对象身份删除别名：不同名义路径仍由后续正文引用保留。
+    plan = []
     positions = {}
-    for number, entry in enumerate(plan):
-        positions.setdefault(windows_path_key(entry["path"]), number)
+    for current in plans:
+        for entry in current:
+            key = windows_path_key(entry["path"])
+            previous = positions.get(key)
+            if previous is None:
+                positions[key] = len(plan)
+                plan.append(entry)
+            elif plan[previous]["access"] != entry["access"]:
+                raise ValueError("重叠文件夹来源的同名入口固定观察不一致")
 
     if mode in ("list", "combined"):
         ignored_start = len(traversal.ignored)
@@ -788,6 +805,7 @@ def merge_files(
         enumeration_accesses=dependencies, ignored_entries=ignored,
         show_actual_path=show_actual_path,
         source_link_counts=count_link_nodes(traversal.selected_nodes),
+        progress_func=progress_func,
     )
     _log_completed(result, "合并", log_func)
     return result

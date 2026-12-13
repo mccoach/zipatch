@@ -227,8 +227,8 @@ class NativeNameMoveResult:
 class PreparedNameMove:
     """固定观察、固定机制、一次资格和真实执行现场。"""
 
-    source: FileObservation | TreeObservation
-    expected: FileObservation | TreeObservation
+    source: FileObservation | TreeObservation | LinkPathObservation
+    expected: FileObservation | TreeObservation | LinkPathObservation
     plan: NameMovePlan
     mechanism: str
     _lifecycle: str

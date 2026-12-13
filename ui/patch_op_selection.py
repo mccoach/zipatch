@@ -8,7 +8,7 @@ from ui.message_dialogs import safe_show_error
 from ui.window_manager import restore_editor_interaction
 
 
-def locate_op_selection(source, *, start=0, end=None):
+def locate_op_selection(source, *, start=0, end=None, op_ranges=None):
     """一次解析当前正文，按光标或选区返回完整OP字符半开区间。
 
     光标归属使用左闭右开范围；选区只选择与其实际相交的OP。
@@ -22,7 +22,9 @@ def locate_op_selection(source, *, start=0, end=None):
     if not 0 <= start <= end <= len(source):
         raise ValueError("OP选择位置越出当前正文")
 
-    ranges = parse_patch_v3(source)["op_ranges"]
+    ranges = (
+        parse_patch_v3(source)["op_ranges"] if op_ranges is None else op_ranges
+    )
     matches = [
         (left, right) for _, left, right in ranges
         if (
@@ -47,9 +49,12 @@ def _source_index(widget, source, offset):
 class PatchOpSelection:
     """只安装到修改包源码框；标题位置由共用文本框显式提供。"""
 
-    def __init__(self, widget, title_row, commits):
+    def __init__(self, widget, title_row, commits, *, op_ranges=None):
+        if op_ranges is not None and not callable(op_ranges):
+            raise TypeError("专项OP范围提供者必须可调用")
         self.widget = widget
         self.commits = commits
+        self.op_ranges = op_ranges
         self.button = title_bar_button(
             title_row, "选中 OP", self.select, width=7,
         )
@@ -87,6 +92,9 @@ class PatchOpSelection:
         try:
             left, right = locate_op_selection(
                 source, start=start, end=end,
+                op_ranges=(
+                    None if self.op_ranges is None else self.op_ranges(source)
+                ),
             )
         except ValueError as error:
             with self.commits.operation():

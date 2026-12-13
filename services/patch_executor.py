@@ -38,6 +38,7 @@ from core.rule_lists import validate_file_rules
 from core.text_io import decode_text_bytes
 from core.text_locations import TextSnapshot
 from core.time_utils import now_stamp
+from core.result_text import render_result_lines, render_result_text
 from core.task_observation import TaskObservationState
 from core.fixed_task_execution import FixedTaskExecution, FixedTaskWork
 from services.patch_backup import resolve_backup_base_dir
@@ -157,8 +158,11 @@ class PatchExecutor:
         allow_multi_replace_exact=False,
         backup_dir="99_归档/AI文件修改备份",
         patch_text="", preview_text="", normalize_text_newlines=True,
-        authorize_patch_scope=None,
+        authorize_patch_scope=None, progress_func=None,
     ):
+        if progress_func is not None and not callable(progress_func):
+            raise TypeError("修改包进度回调必须可调用")
+        self.progress_func = progress_func
         if authorize_patch_scope is not None and not callable(authorize_patch_scope):
             raise TypeError("修改包整包执行授权必须可调用")
         self.authorize_patch_scope = authorize_patch_scope
@@ -255,6 +259,19 @@ class PatchExecutor:
 
     def _stage(self, role, target, stage):
         self.role, self.current, self.stage = role, target, stage
+        if self.progress_func is not None:
+            entry = self.task_execution.current_entry
+            members = ""
+            if entry is not None:
+                number = self.execution_units.index(entry) + 1
+                members = (
+                    f"｜单元 {number}/{len(self.execution_units)}｜"
+                    + "；".join(entry.labels)
+                )
+            self.progress_func(
+                f"文本修改｜{role}｜{stage}{members}"
+                + (f"｜{target}" if target is not None else "")
+            )
 
     def log(self, message):
         self.logs.append(message)
@@ -630,6 +647,8 @@ class PatchExecutor:
                     "\n跳过范围不读取正文、不参与保护或执行依赖。"
                     "\n访问依赖与实际工作对象分开；不追加为恢复对象。"
                 )
+            # 全部信息形成后，在唯一生产交付边界按统一行规则生成正文。
+            report = render_result_text(report)
             self.preview_text = report
             returned = True
             return (
@@ -1054,7 +1073,7 @@ class PatchExecutor:
             "完整原备份可以通过严格version 4主动恢复入口再次检查和恢复。",
             str(error),
         ))
-        return "\n".join(lines)
+        return render_result_lines(lines)
 
     def release_prepared_contents(self):
         """释放任务持有的正文；不承诺擦除保护、调用方或traceback副本。"""
@@ -1248,7 +1267,7 @@ class PatchExecutor:
                 final_check=self.recheck, auxiliary=self.write_execution_log_file,
                 after_auxiliary_check=self.recheck, task_target=self.root,
             )
-            return "\n".join(self.logs)
+            return render_result_lines(self.logs)
         except (OSError, ValueError) as error:
             self.fact_error = self.task_execution.fact_error
             raise PatchExecutionError(self, error) from error

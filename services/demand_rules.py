@@ -193,7 +193,9 @@ def _source_directory(source_folder, cancel, traversal):
 
 def _exact_file(rule, base, cancel, traversal, *, object_kind="file"):
     """明确入口共用授权前停止机制；目录规则只选择目录实体。"""
-    from services.source_traversal import SourceAuthorizationRequired
+    from services.source_traversal import (
+        SourceAuthorizationRequired, SourceSelectionCancelled,
+    )
 
     if (
         object_kind == "file"
@@ -205,8 +207,10 @@ def _exact_file(rule, base, cancel, traversal, *, object_kind="file"):
         observed = traversal.resolve(base.joinpath(*rule.segments))
     except SourceAuthorizationRequired:
         return DemandMatch(requires_authorization=True)
-    except (OSError, UnsafePathError) as error:
-        return DemandMatch(issue=f"无法检查指定入口：{error}")
+    except SourceSelectionCancelled:
+        raise
+    except (OSError, ValueError) as error:
+        return DemandMatch(issue=f"无法检查指定入口：{type(error).__name__}：{error}")
     check_cancel(cancel)
     if observed is None:
         return DemandMatch(completed=True, disabled=True)
@@ -236,7 +240,9 @@ def _exact_file(rule, base, cancel, traversal, *, object_kind="file"):
 
 def _wildcard_scope(rule, base, cancel, traversal):
     """固定前缀遇到首个待授权节点立即停止，不预先探查下游。"""
-    from services.source_traversal import SourceAuthorizationRequired
+    from services.source_traversal import (
+        SourceAuthorizationRequired, SourceSelectionCancelled,
+    )
 
     first = next(
         number for number, segment in enumerate(rule.segments)
@@ -247,8 +253,10 @@ def _wildcard_scope(rule, base, cancel, traversal):
         access = traversal.resolve(base.joinpath(*rule.segments[:first]))
     except SourceAuthorizationRequired:
         return DemandMatch(requires_authorization=True)
-    except (OSError, UnsafePathError) as error:
-        return DemandMatch(issue=f"无法定位通配符固定前缀：{error}")
+    except SourceSelectionCancelled:
+        raise
+    except (OSError, ValueError) as error:
+        return DemandMatch(issue=f"无法定位通配符固定前缀：{type(error).__name__}：{error}")
     if access is None:
         return DemandMatch(completed=True, disabled=True)
     if access.kind != "directory":
@@ -442,12 +450,19 @@ def prepare_demand_inspection(
             else:
                 prepared.append((identifier, rule, scope, None))
         else:
-            prepared.append((
-                identifier, rule, None,
-                _exact_file(
+            try:
+                result = _exact_file(
                     rule, base, cancel, traversal, object_kind=object_kind,
-                ),
-            ))
+                )
+            except SourceSelectionCancelled:
+                raise
+            except SourceAuthorizationRequired:
+                result = DemandMatch(requires_authorization=True)
+            except (OSError, ValueError) as error:
+                result = DemandMatch(
+                    issue=f"指定入口分类失败：{type(error).__name__}：{error}",
+                )
+            prepared.append((identifier, rule, None, result))
     check_cancel(cancel)
     return tuple(prepared)
 
@@ -455,8 +470,10 @@ def prepare_demand_inspection(
 def inspect_prepared_demand_rules(
     prepared, cancel, *, traversal=None, object_kind="file",
 ):
-    """只消费原固定前缀；旧枚举回调及前缀跳过参数退出正式链。"""
-    from services.source_traversal import SourceTraversal
+    """消费原固定前缀；目录与文件检查复用同一本次来源任务。"""
+    from services.source_traversal import (
+        SourceAuthorizationRequired, SourceSelectionCancelled, SourceTraversal,
+    )
 
     if traversal is None:
         traversal = SourceTraversal(check_cancel=lambda: check_cancel(cancel))
@@ -465,13 +482,24 @@ def inspect_prepared_demand_rules(
     results = {}
     for identifier, rule, scope, result in prepared:
         check_cancel(cancel)
-        results[identifier] = (
-            result if result is not None else
-            _wildcard_files(
-                rule, scope, cancel,
-                traversal=traversal, object_kind=object_kind,
+        try:
+            results[identifier] = (
+                result if result is not None else
+                _wildcard_files(
+                    rule, scope, cancel,
+                    traversal=traversal, object_kind=object_kind,
+                )
             )
-        )
+        except SourceSelectionCancelled:
+            raise
+        except SourceAuthorizationRequired:
+            results[identifier] = DemandMatch(requires_authorization=True)
+        except (OSError, ValueError) as error:
+            # 固定前缀或共享目录复核故障只归属当前实际依赖路线。
+            # 其他独立规则继续；程序缺陷不进入普通路径错误通道。
+            results[identifier] = DemandMatch(
+                issue=f"规则范围检查失败：{type(error).__name__}：{error}",
+            )
     check_cancel(cancel)
     return results
 

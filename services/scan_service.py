@@ -35,6 +35,7 @@ def panoramic_scan(
     source_folder, output_file, exclusions, preamble_text, ending_text,
     include_size=False, include_date=False, log_func=None, *,
     select_source_links=None, authorize_scan_scope=None, show_actual_path=True,
+    progress_func=None,
 ):
     for name, value in (
         ("显示文件大小", include_size), ("显示修改时间", include_date),
@@ -48,7 +49,7 @@ def panoramic_scan(
     scope = prepare_scan_scope(
         source_folder, exclusions, expected,
         select_source_links=select_source_links, authorize=authorize_scan_scope,
-        include_date=include_date,
+        include_date=include_date, progress_func=progress_func,
     )
     counts = {
         kind: sum(definition.kind == kind for definition in scope.links)

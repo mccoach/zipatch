@@ -9,6 +9,7 @@ from core.paths import resolve_output_path, validate_required_path
 from ui.output_path import create_output_path_row
 from panels.base_panel import BasePanel
 from services.merge_service import merge_files
+from services.path_inputs import check_relative_base
 from ui.demand_editor import SourceListEditor, show_source_list_help
 from ui.dialogs import edit_exclude_settings, edit_extra_text_settings
 from ui.message_dialogs import safe_show_info, safe_ask_risk_confirm
@@ -126,6 +127,7 @@ class MergePanel(BasePanel):
             field="relative_base_folder", page=self.config_key,
             history_key="merge.relative_base_folder", label_width=11,
             value_normalizer=normalize_windows_display_path,
+            path_check=check_relative_base,
             browse_command=lambda: browse_folder(
                 self.relative_base_folder, "选择相对规则基准", parent=self.root,
                 commits=self.commits, history_key="merge.relative_base_folder",
@@ -158,17 +160,17 @@ class MergePanel(BasePanel):
 
     def open_exclude_dialog(self):
         if edit_exclude_settings(
-            self.root, "文件代码合并 - 排除名单",
+            self.root, "文本代码合并 - 排除名单",
             self.cfg, self.commits, "merge",
         ):
-            self.log("文件代码合并 - 排除名单 已保存")
+            self.log("文本代码合并 - 排除名单 已保存")
 
     def open_extra_text_dialog(self):
         if edit_extra_text_settings(
-            self.root, "文件代码合并 - 附加文本",
+            self.root, "文本代码合并 - 附加文本",
             self.cfg, self.commits, "merge",
         ):
-            self.log("文件代码合并 - 附加文本 已保存")
+            self.log("文本代码合并 - 附加文本 已保存")
 
     def resolve_output_and_markers(self, cfg):
         header = validate_required_path(cfg["code_header_line"], "开始标记")
@@ -239,7 +241,7 @@ class MergePanel(BasePanel):
                 output_file=output, exclusions=exclusions,
                 preamble_text=cfg["preamble_text"], ending_text=cfg["ending_text"],
                 code_header_line=header, code_footer_line=footer,
-                log_func=self.log,
+                log_func=self.log, progress_func=self.progress,
                 normalize_text_newlines=cfg["normalize_text_newlines"],
                 record_file_mtime=cfg["record_file_mtime"],
                 show_actual_path=cfg["show_actual_path"],

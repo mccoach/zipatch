@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 
-"""修改包无正文范围探查及授权后固定正文获取。
+"""修改包范围探查及预演中的固定正文获取。
 
+启动预演允许取得本包必要正文；执行授权在完整预演后决定整包通断。
 结构元信息不打开普通文件，不展开目录链接叶子。
 名义访问与实际工作观察分开；工作核心只消费实际普通父链。
 本模块不决定权限、不建立保护、不改变文件系统。
@@ -127,7 +128,7 @@ def prepare_operation_scope(
     operation, primary, *, position, text_ops,
     enumerate_directories=True,
 ):
-    """先检查参数与入口；目录枚举可由整包协调延后至集中决定之后。"""
+    """先检查参数与入口；整包协调可在全部入口检查后展开必要目录。"""
     if type(enumerate_directories) is not bool:
         raise TypeError("目录范围枚举开关必须是布尔值")
     kind = operation["op"]
@@ -200,7 +201,7 @@ def expand_operation_scope(
     operation = scope.operation
     accesses = scope.accesses
     fixed_skip = scope.fixed_skip
-    # 选择交互或其他OP准备跨越新边界，先核对完整原入口。
+    # 其他OP准备已经跨越新边界，先核对完整原入口。
     for access in accesses:
         recheck_link_path(access)
     observations = []
@@ -224,13 +225,17 @@ def expand_operation_scope(
 
 
 def materialize_scope_observation(metadata):
-    """授权后的新获取边界，正文一次获取并比回固定结构事实。"""
+    """所属流程允许获取后的新边界，正文一次取得并比回固定结构。
+
+    修改包在预演中调用；主动恢复按其已确认选择或访问授权调用。
+    本函数不新增执行资格，也不把后来现场替代原固定范围。
+    """
     if isinstance(metadata, PatchScopeTree):
         from types import MappingProxyType
         from core.link_paths import link_definition_digest
         from core.recovery_content import content_integrity
 
-        # 授权等待是新边界；目录结构属性必须仍对应原枚举。
+        # 元信息准备或所属选择之后是新边界；结构属性仍须对应原枚举。
         # 正文获取消费同一固定成员，不扫描来重新选择或扩大范围。
         for _, directory in metadata.directories:
             _check_directory(directory)
@@ -243,7 +248,7 @@ def materialize_scope_observation(metadata):
                 include_digest=True, include_mtime=True,
             )
             if observed.kind != "file":
-                raise ValueError("授权后固定文件消失")
+                raise ValueError("固定文件在正文获取期间消失")
             _assert_file_attributes(
                 observed.attributes, original.attributes, original.path,
             )

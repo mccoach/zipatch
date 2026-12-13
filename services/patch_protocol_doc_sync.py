@@ -24,10 +24,20 @@ from services.patch_protocol_doc_service import get_patch_protocol_doc
 
 # 不先resolve消除所管理模块的原路径表达；正式观察检查原链。
 TARGET_MODULE_PATH = Path(__file__).parent / "patch_protocol_doc.py"
+EXCEL_TARGET_MODULE_PATH = Path(__file__).parent / "excel_protocol_doc.py"
+
+
+def _protocol_target_path(doc_kind):
+    if doc_kind == "text":
+        return TARGET_MODULE_PATH
+    if doc_kind == "excel":
+        return EXCEL_TARGET_MODULE_PATH
+    raise ValueError("协议更新类别必须为text或excel")
 
 
 @dataclass(frozen=True, init=False)
 class PatchProtocolDocUpdatePreview:
+    doc_kind: str
     source_path: str
     source_encoding: str
     source_sha256: str
@@ -95,7 +105,7 @@ def build_protocol_doc_module_content(source_path, source_sha256, source_content
     )
 
 
-def preview_protocol_doc_update(md_path):
+def preview_protocol_doc_update(md_path, *, doc_kind="text"):
     """确认前取得固定事实，并一次完成模块生成、编码及语法检查。
 
     无差异不生成未使用模块；本过程不创建成果暂存或改变目标。
@@ -105,9 +115,13 @@ def preview_protocol_doc_update(md_path):
             "已封装程序不支持更新内置协议文档，"
             "请在源码开发环境中更新后重新打包。"
         )
+    target_path = _protocol_target_path(doc_kind)
     source, content, encoding = _observe_markdown_source(md_path)
-    embedded = get_patch_protocol_doc()
-    target = observe_file(TARGET_MODULE_PATH, include_digest=True)
+    embedded = (
+        get_patch_protocol_doc() if doc_kind == "text"
+        else get_patch_protocol_doc(doc_kind)
+    )
+    target = observe_file(target_path, include_digest=True)
     if source.path == target.path or (
         target.kind == "file"
         and source.object_identity == target.object_identity
@@ -130,6 +144,7 @@ def preview_protocol_doc_update(md_path):
 
     preview = object.__new__(PatchProtocolDocUpdatePreview)
     for name, value in (
+        ("doc_kind", doc_kind),
         ("source_path", str(source.path)),
         ("source_encoding", encoding),
         ("source_sha256", source_digest),
@@ -172,6 +187,8 @@ def apply_protocol_doc_update(preview):
         raise TypeError("执行必须消费本次正式协议更新预览")
     if preview.consumed:
         raise ValueError("协议更新任务已消费或取消，必须重新预览")
+    if preview.target_observation.path != _protocol_target_path(preview.doc_kind):
+        raise ValueError("协议类别与固定目标模块不对应，禁止交叉更新")
     if not preview.has_difference:
         raise ValueError("协议正文没有差异，不存在待发布模块成果")
     if not isinstance(preview.module_bytes, bytes):

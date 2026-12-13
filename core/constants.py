@@ -178,6 +178,10 @@ TEXT_WRAP_DEFAULTS = {
     "restore.preview_text": True,
     "restore.result_text": False,
     "backup_restore.result_text": False,
+    "excel_patch.patch_text": False,
+    "excel_patch.result_text": False,
+    "excel_patch.protocol_doc_text": True,
+
 }
 
 # --- 主题配色 ---
@@ -219,6 +223,7 @@ DEFAULT_CONFIG = {
     "settings": {
         "entry_history_max_items": 20,
         "crlf_file_list": "*.bat\n*.CMD",
+        "progress_log_enabled": True,
     },
     "entry_history": {},
     "file_dialog_directories": {},
@@ -291,6 +296,41 @@ DEFAULT_CONFIG = {
         "open_backup_after_done": False,
         "last_result_text": "",
     },
+    "excel_patch": {
+        "patch_text": "",
+        "last_result_text": "",
+        "open_backup_after_done": False,
+        "protocol_doc_source_path": "",
+    },
+    "vba_merge": {
+        "output_path": "",
+        "force_overwrite": True,
+        "open_after_done": True,
+
+        "sheet_values": True,
+        "sheet_formulas": True,
+        "sheet_formula_results": True,
+        "sheet_borders": False,
+        "sheet_validation": False,
+        "sheet_display_formats": False,
+        "sheet_number_formats": True,
+        "sheet_styles": True,
+        "sheet_conditions": True,
+        "sheet_merges": True,
+        "sheet_layout": True,
+        "workbook_names": True,
+        "sheet_tables": True,
+        "sheet_interaction": True,
+        "sheet_fills": True,
+        "workbook_environment": True,
+        "vba_references": True,
+        "workbook_dependencies": True,
+        "sheet_structure": True,
+        "sheet_filters": True,
+        "sheet_annotations": True,
+        "sheet_links": True,
+        "sheet_sources": True,
+    },
     "favorites": {
         "scan_preamble": [],
         "scan_ending": [],
@@ -311,6 +351,7 @@ DEFAULT_CONFIG = {
         "demand_preamble": [],
         "demand_ending": [],
         "patch_text": [],
+        "excel_patch_text": [],
         "crlf_file_list": [],
     },
 }

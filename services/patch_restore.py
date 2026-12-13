@@ -12,6 +12,7 @@ from core.recovery_execution import RecoveryExecution, RecoveryExecutionError
 from core.recovery_protection import RecoveryEvidence
 from core.recovery_paths import checked_root
 from core.time_utils import now_stamp
+from core.result_text import render_result_lines
 from services.patch_backup import resolve_backup_base_dir
 from services.recovery import plan_restore
 
@@ -49,7 +50,7 @@ class BackupRestoreExecutor:
     def __init__(
         self, evidence, backup_dir="", *,
         backup_project_root="", authorize_restore_scope=None,
-        select_restore_scope=None,
+        select_restore_scope=None, progress_func=None,
     ):
         if not isinstance(evidence, RecoveryEvidence):
             raise TypeError("恢复必须消费正式依据")
@@ -108,6 +109,7 @@ class BackupRestoreExecutor:
             protection_task_id=task_id,
             material_base=self.backup_project_root,
             selected_object_ids=self.selected_object_ids,
+            progress_func=progress_func,
         )
         self.risk_summary = {
             "restore_count": sum(action.execute for action in self.plan.actions),
@@ -251,7 +253,7 @@ class BackupRestoreExecutor:
             "回滚无法可靠对应现场或失败时保留两份备份并提示人工处理。",
             "不承诺完整元数据、整批原子事务或断电恢复。",
         ))
-        return "\n".join(lines)
+        return render_result_lines(lines)
 
     def _report(self):
         result = self.execution_result
@@ -276,7 +278,7 @@ class BackupRestoreExecutor:
                 "以下名称已独立重建；内容恢复，不重建原硬链接关系：",
                 *(str(path) for path in result.rebuilt_files),
             ))
-        return "\n".join(lines)
+        return render_result_lines(lines)
 
     def _write_execution_log(self, report):
         if self.protection is None or not self.protection.directory_results:
@@ -327,7 +329,7 @@ class BackupRestoreExecutor:
             "正式步骤保留，原备份保留；不自动重试或续执行。",
             str(error),
         ))
-        return "\n".join(lines)
+        return render_result_lines(lines)
 
     def _rollback_failed_work(self):
         """失败恢复只消费本次保护对象及实际工作步骤，不再次备份。"""

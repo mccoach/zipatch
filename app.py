@@ -39,6 +39,13 @@ class ZipatchApp:
         self.commits = ConfigCommitController(root, self.config_manager)
         self.mode = tk.StringVar(value=self.config_data["active_mode"])
         self.status_var = tk.StringVar(value="就绪")
+        from ui.progress_log import ProgressLog
+
+        self.progress_log = ProgressLog(
+            root, self.status_var,
+            enabled=self.config_data["settings"]["progress_log_enabled"],
+        )
+        self.progress = self.progress_log.report
         self.panels = {}
         self.current_panel = None
         self.log_auto_scroll = True
@@ -48,13 +55,19 @@ class ZipatchApp:
 
         apply_global_theme(root)
         self.build_ui()
+        root.bind(
+            "<<ProgressLogSettingChanged>>",
+            self.refresh_progress_setting, add="+",
+        )
+        root._zipatch_popup_report = self.log
+        root.report_callback_exception = self.report_callback_exception
         self.show_panel(self.mode.get())
         if needs_write:
             self.commits.finish()
 
     def build_ui(self):
         root = self.root
-        root.title("智派-文本代码修改合并助手 Zipatch v3.13.1-20261128" \
+        root.title("智派-文本代码修改合并助手 Zipatch v4.0.0-20261212" \
         "  ")
         root.protocol("WM_DELETE_WINDOW", self.close_application)
         root.resizable(True, True)
@@ -94,6 +107,24 @@ class ZipatchApp:
             text=" 全局设置",
         ).pack(side="right", padx=(8, 0))
 
+        # 固定底栏先登记，工作区只消费剩余空间。
+        # 不能在可伸展工作区之后登记，让较高页面挤掉状态行。
+        self.status_bar = styled_frame(root)
+        self.status_bar.pack(side="bottom", fill="x", padx=16, pady=(0, 8))
+        self.progress_log_button = styled_button(
+            self.status_bar, "进度日志", self.progress_log.show, compact=True,
+        )
+        self.progress_log_button.configure(
+            state="normal" if self.progress_log.enabled else "disabled",
+        )
+        self.progress_log_button.pack(side="right", padx=(8, 0))
+        tk.Label(
+            self.status_bar, textvariable=self.status_var,
+            bg=THEME["bg"], fg=THEME["fg_dim"],
+            font=THEME["font_main"], anchor="w",
+            width=1, height=1, wraplength=0,
+        ).pack(side="left", fill="x", expand=True)
+
         # 工作区与日志共用可调分隔；合并页把增长空间交给来源列表。
         self.workspace = tk.PanedWindow(
             root, orient="vertical", bg=THEME["bg"],
@@ -114,7 +145,7 @@ class ZipatchApp:
         body = styled_frame(outer, bg=THEME["bg_panel"])
         body.pack(fill="both", expand=True, padx=8, pady=8)
         self.log_text = create_managed_text_box(
-            body, "运行日志", "", height=3, mono=True, readonly=True,
+            body, "运行日志", "", height=8, mono=True, readonly=True,
             enable_favorites=False, commits=self.commits,
             wrap_config_key="app.log_text",
         )
@@ -124,12 +155,7 @@ class ZipatchApp:
         self.workspace.bind("<Configure>", self.schedule_layout_protection, add="+")
         self.workspace.bind("<ButtonPress-1>", self.begin_height_drag, add="+")
         self.workspace.bind("<ButtonRelease-1>", self.finish_height_drag, add="+")
-        bottom = styled_frame(root)
-        bottom.pack(fill="x", padx=16, pady=(0, 14))
-        tk.Label(
-            bottom, textvariable=self.status_var, bg=THEME["bg"],
-            fg=THEME["fg_dim"], font=THEME["font_main"], anchor="w",
-        ).pack(side="left", fill="x", expand=True)
+
 
 
     def show_panel(self, mode):
@@ -169,7 +195,7 @@ class ZipatchApp:
         self.refresh_layout_protection()
         height = self.workspace.winfo_height()
         panel_minimum = self.current_panel.winfo_reqheight() + 26
-        log_minimum = self.log_frame.winfo_reqheight()
+        log_minimum = self.minimum_log_height()
         position = self.config_data["ui"]["workspace_sash_positions"].get(mode)
         if type(position) is int and 0 <= position <= 1_000_000:
             preferred = round(height * position / 1_000_000)
@@ -179,8 +205,33 @@ class ZipatchApp:
             0, 0,
             max(panel_minimum, min(preferred, height - log_minimum - 7)),
         )
-        self.status_var.set("就绪")
+        self.status_var.set(
+            "就绪" if self.progress_log.enabled else "进度日志已关闭"
+        )
         self.tabs.refresh_button_styles()
+
+    def refresh_progress_setting(self, event=None):
+        """只切换进度机制；运行日志、业务结果及工作线程生命周期不变。"""
+        self.progress_log.set_enabled(
+            self.config_data["settings"]["progress_log_enabled"],
+        )
+        self.progress_log_button.configure(
+            state="normal" if self.progress_log.enabled else "disabled",
+        )
+
+    def minimum_log_height(self):
+        """日志正文至少五行，包含标题和滚动条的实际请求高度。"""
+        from tkinter import font
+
+        actual_font = font.Font(root=self.root, font=self.log_text.cget("font"))
+        text_height = self.log_text.winfo_reqheight()
+        extra = max(
+            0, self.log_frame.winfo_reqheight() - text_height,
+        )
+        return max(
+            self.log_frame.winfo_reqheight(),
+            extra + 5 * actual_font.metrics("linespace") + 12,
+        )
 
     def begin_height_drag(self, event):
         self._height_drag_page = None
@@ -233,7 +284,7 @@ class ZipatchApp:
         # 正文请求只有最低行数，reqheight因而包含完整固定控件、
         # 当前展开的查找栏、统计及执行行，不再使用任意160像素。
         panel_minimum = panel.winfo_reqheight() + 26
-        log_minimum = self.log_frame.winfo_reqheight()
+        log_minimum = self.minimum_log_height()
         # 幂等设置：不对相同几何约束重复发起配置，
         # 避免Configure -> after_idle -> paneconfigure形成空闲循环。
         content_limit = int(
@@ -363,6 +414,19 @@ class ZipatchApp:
         ).pack(pady=(16, 0))
         styled_button(dialog, "关闭", close, width=10).pack(pady=(16, 24))
         register_popup(dialog, close)
+
+    def report_callback_exception(self, error_type, error, trace):
+        """Tk正式异常入口保留原堆栈及用户可复制的运行报告。"""
+        from traceback import format_exception, print_exception
+
+        print_exception(error_type, error, trace, file=sys.stderr)
+        if not getattr(self.root, "_zipatch_closed", False):
+            self.progress("操作异常；请查看运行日志中的完整定位")
+            self.log(
+                "【界面／后台结果消费异常】\n"
+                "本回调未正常完成；不将异常转换成普通路径红项或业务成功。\n"
+                + "".join(format_exception(error_type, error, trace))
+            )
 
     def log(self, message):
         text = self.log_text

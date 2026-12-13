@@ -12,6 +12,7 @@ from ui.file_dialog_history import (
 )
 from ui.message_dialogs import safe_show_error
 from ui.widgets import create_entry_row, open_path_with_default_app
+from services.path_inputs import check_output_file
 
 
 def create_output_path_row(parent, panel):
@@ -65,4 +66,5 @@ def create_output_path_row(parent, panel):
         value_normalizer=normalize_windows_display_path,
         browse_command=browse, open_command=open_output,
         tooltip_text="填写包含文件名的完整绝对路径；没有扩展名时使用.txt。",
+        path_check=check_output_file,
     )

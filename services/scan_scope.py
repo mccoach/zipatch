@@ -66,7 +66,7 @@ def require_scan_authorization(authorize, title, description):
 
 def prepare_scan_scope(
     source_folder, exclusions, output, *, select_source_links=None,
-    authorize=None, include_date=False,
+    authorize=None, include_date=False, progress_func=None,
 ):
     if not isinstance(exclusions, PreparedExclusions):
         raise TypeError("扫描必须消费正式排除名单")
@@ -83,6 +83,8 @@ def prepare_scan_scope(
     directories = [root]
     accesses = []
     for access, parts in traversal.walk(root, exclusions):
+        if progress_func is not None:
+            progress_func("扫描入口：" + str(access.nominal_path))
         if access.kind == "directory":
             directories.append(access)
         else:

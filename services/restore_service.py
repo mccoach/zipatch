@@ -682,7 +682,10 @@ def prepare_restore(
 class RestoreTask:
     """唯一固定任务、共同工作账本及必要目录身份拥有者。"""
 
-    def __init__(self, plan):
+    def __init__(self, plan, *, progress_func=None):
+        if progress_func is not None and not callable(progress_func):
+            raise TypeError("拆分进度回调必须可调用")
+        self.progress_func = progress_func
         if not isinstance(plan, RestorePlan):
             raise TypeError("拆分任务必须消费RestorePlan")
         self.plan = plan
@@ -750,6 +753,17 @@ class RestoreTask:
 
     def _stage(self, current, phase):
         self.current, self.phase = current, phase
+        if self.progress_func is not None:
+            entry = self.task_execution.current_entry
+            position = ""
+            if entry is not None:
+                member, unit = entry
+                number = self.plan.entries.index(member) + 1
+                position = f"｜入口 {number}/{len(self.plan.entries)}"
+            self.progress_func(
+                "代码拆分｜" + phase + position
+                + (f"｜{current}" if current is not None else "")
+            )
 
     def release_contents(self):
         self.observation_state.release_observations()

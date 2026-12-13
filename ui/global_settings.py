@@ -389,13 +389,32 @@ class GlobalSettingsHome:
         self.closed = False
         self.boundary_dialog = None
         take_modal_control(self.dialog)
-        center_window(self.dialog, 420, 180)
+        center_window(self.dialog, 520, 280)
 
         body = styled_frame(self.dialog)
         body.pack(fill="both", expand=True, padx=18, pady=(18, 8))
         styled_button(
             body, "全词匹配边界", self.open_boundaries, width=18,
         ).pack(anchor="w")
+        self.progress_enabled = tk.BooleanVar(
+            master=self.dialog,
+            value=commits.manager.config_data["settings"]["progress_log_enabled"],
+        )
+        tk.Checkbutton(
+            body, text="启用进度日志", variable=self.progress_enabled,
+            command=self.change_progress_setting,
+            bg=THEME["bg"], selectcolor=THEME["bg_input"],
+            font=THEME["font_main"],
+        ).pack(anchor="w", pady=(14, 4))
+        tk.Label(
+            body,
+            text="立即生效并保存，重启保留。关闭后停止进度记录、轮询和刷新，"
+                 "下次业务不生成高频进度信息。\n"
+                 "底部状态栏仍保留；原有运行日志、错误诊断、执行结果及安全检查不变。"
+                 "已记录的会话进度保留，不补记关闭期间事件。",
+            bg=THEME["bg"], fg=THEME["fg_dim"],
+            anchor="w", justify="left", wraplength=475,
+        ).pack(fill="x")
 
         bottom = styled_frame(self.dialog)
         bottom.pack(fill="x", padx=18, pady=(0, 14))
@@ -405,6 +424,23 @@ class GlobalSettingsHome:
         # 与其他弹窗共用登记机制：Esc关闭栈顶窗口，
         # 子窗口关闭后归还父窗口的模态控制。
         register_popup(self.dialog, self.close)
+
+    def change_progress_setting(self):
+        if self.closed:
+            return
+        config = self.commits.manager.config_data["settings"]
+        if self.commits.operation_depth:
+            self.progress_enabled.set(config["progress_log_enabled"])
+            return
+        with self.commits.operation():
+            changed = self.commits.manager.accept(
+                config, {"progress_log_enabled": self.progress_enabled.get()},
+            )
+            if changed:
+                # 与普通设置一致：已接受内存立即生效；
+                # 磁盘保存失败明确提示，不伪装为跨重启保存成功。
+                self.dialog._root().event_generate("<<ProgressLogSettingChanged>>")
+            self.commits.finish(self.dialog)
 
     def open_boundaries(self):
         if self.closed or self.commits.operation_depth:

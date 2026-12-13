@@ -8,14 +8,18 @@ import tkinter as tk
 from core.config import SaveStatus
 from core.constants import THEME
 from core.time_utils import current_timestamp_text
+from core.result_text import (
+    append_result_record, build_result_section, render_result_lines,
+)
 from ui.operation_lock import locked_page
 from ui.page_settings import create_page_settings
 from ui.text_editor import (
-    get_text_value, replace_text_keep_undo, replace_text_preserve_view,
+    replace_text_keep_undo, replace_text_preserve_view,
 )
 from core.path_validation import normalize_windows_display_path
 from panels.base_panel import BasePanel
 from services.restore_service import RestoreTask, prepare_restore
+from services.path_inputs import check_split_target, check_split_backup
 from ui.dialogs import create_managed_text_box
 from ui.backup_restore import open_last_backup_folder
 from ui.message_dialogs import (
@@ -113,7 +117,7 @@ def format_split_preview(plan):
         "不保证完整元数据、原硬链接拓扑、全部竞态或整批事务。",
         "确认及执行期间请避免外部修改。",
     ))
-    return "\n".join(lines)
+    return render_result_lines(lines)
 
 
 class RestorePanel(BasePanel):
@@ -136,6 +140,13 @@ class RestorePanel(BasePanel):
                 field=field, page=self.config_key,
                 history_key=f"restore.{field}", label_width=12,
                 value_normalizer=normalize_windows_display_path,
+                path_check=(
+                    check_split_target if field == "target_folder"
+                    else check_split_backup
+                ),
+                path_dependencies=(
+                    (self.target_mode,) if field == "target_folder" else ()
+                ),
                 browse_command=lambda current=variable, selected=field:
                 browse_folder(
                     current, parent=self.root, commits=self.commits,
@@ -247,7 +258,11 @@ class RestorePanel(BasePanel):
         if self.commits.operation_depth:
             return False
         return self.commits.submit_values(
-            self.cfg, {"last_result_text": get_text_value(self.result_text)},
+            self.cfg, {
+                "last_result_text": self.commits.read_text(
+                    self.result_text, preserve_trailing_newlines=True,
+                ),
+            },
             self.root,
         ).request_satisfied
 
@@ -263,15 +278,13 @@ class RestorePanel(BasePanel):
             self.log("代码拆分还原：已一键清空输入和结果")
 
     def result_section(self, title, content, cfg):
-        return (
-            "=" * 60 + "\n"
-            f"【{current_timestamp_text()}｜{title}｜执行拆分】\n"
-            + "=" * 60 + "\n" + content
+        return build_result_section(
+            f"{current_timestamp_text()}｜{title}｜执行拆分", content,
         )
 
     def finish_result(self, text, updates=None, outcome="预演已完成"):
         history = self.cfg["last_result_text"]
-        final = self.display_result(history + "\n\n" + text if history else text)
+        final = self.display_result(append_result_record(history, text))
         self.commits.manager.accept(
             self.cfg, {"last_result_text": final, **(updates or {})},
         )
@@ -311,7 +324,7 @@ class RestorePanel(BasePanel):
 
             backup_dir=cfg["backup_dir"], source_text=cfg["source_text"],
             select_split_scope=make_split_selector(self.root, self.commits),
-        ))
+        ), progress_func=self.progress)
 
     def confirm_split_execution(self, plan):
         return safe_ask_risk_confirm(
@@ -354,7 +367,7 @@ class RestorePanel(BasePanel):
                     "拆分预演", format_split_preview(task.plan), cfg,
                 )
                 history = self.cfg["last_result_text"]
-                self.display_result(history + "\n\n" + report if history else report)
+                self.display_result(append_result_record(history, report))
                 if not execute:
                     task.invalidate()
                     self.finish_result(report, outcome="独立预演完成，任务已作废")

@@ -126,8 +126,11 @@ class RecoveryExecution:
     def __init__(
         self, evidence, actions, *,
         protection_root=None, protection_task_id=None, material_base=None,
-        recheck_context=None, selected_object_ids=None,
+        recheck_context=None, selected_object_ids=None, progress_func=None,
     ):
+        if progress_func is not None and not callable(progress_func):
+            raise TypeError("恢复进度回调必须可调用")
+        self.progress_func = progress_func
         if recheck_context is not None and not callable(recheck_context):
             raise TypeError("恢复所属固定依赖复核必须是可调用对象")
         self.recheck_context = recheck_context
@@ -283,6 +286,16 @@ class RecoveryExecution:
 
     def _stage(self, target, phase):
         self.current, self.phase = target, phase
+        if self.progress_func is not None:
+            action = self.task_execution.current_entry
+            position = ""
+            if action is not None:
+                number = self.actions.index(action) + 1
+                position = f"｜对象 {number}/{len(self.actions)}"
+            self.progress_func(
+                "备份还原｜" + phase + position
+                + (f"｜{target}" if target is not None else "")
+            )
 
     def _result(self, *, completed=False, error=None):
         return RecoveryExecutionResult(

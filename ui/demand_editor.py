@@ -8,8 +8,6 @@
 
 import tkinter as tk
 
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 
 from core.constants import THEME
 from core.path_validation import normalize_windows_display_path
@@ -74,9 +72,11 @@ SOURCE_LIST_HELP = r"""文件夹列表与文件列表
   被排除文件夹内部或其他外部补充保持文件列表顺序。
 
 检查反馈
-• 绿色：有效且无重复；黄色：与前面的规则重复。
-• 红色：规则、路径或访问错误；灰色：主动停用。
-• 无色：检查中、排版或涉及链接待本次授权。
+• 绿色：该行路径已检查有效；前序去重未确定不取消绿色。
+• 黄色：路径有效，且已经确定与前面的规则重复。
+• 红色：该行规则、路径或访问错误；其他独立行仍继续检查。
+• 灰色：主动停用；无色：检查中、排版或链接待本次授权。
+• “检查报告”保留当前各行输入、检查阶段和结果，可选中复制。
 • 悬浮规则行查看简短摘要，底部显示当前统计。
 • 后台检查只查询元信息，不弹窗、不授权、不读普通正文。
 • 遇首个待授权链接停止路线，不探查下游。
@@ -150,16 +150,9 @@ def show_source_list_help(parent):
             dialog.destroy()
 
 
-def _check_jobs(jobs, base, cancel, object_kind):
-    """工作线程只交付领域结果，具体I/O失败成为本次列表诊断。"""
-    try:
-        return inspect_demand_rules(
-            jobs, base, cancel, object_kind=object_kind,
-        )
-    except (OSError, ValueError) as error:
-        return {
-            number: DemandMatch(issue=str(error)) for number, _ in jobs
-        }
+def _check_jobs(jobs, base, cancel, object_kind, inspector=inspect_demand_rules):
+    """单行故障归领域检查；整批异常保持原异常，不复制给全部行。"""
+    return inspector(jobs, base, cancel, object_kind=object_kind)
 
 
 class PointerSummaryTooltip:
@@ -230,28 +223,28 @@ class PointerSummaryTooltip:
 
 
 class SourceListEditor:
-    """两份列表共用生命周期；目录／文件差异通过明确类别传递。"""
+    """目录／文件列表共用输入检查生命周期，各行独立展示有效性。"""
 
     def __init__(
         self, parent, panel, *, field, title, object_kind,
-        favorite_key, wrap_key,
+        favorite_key, wrap_key, inspector=inspect_demand_rules,
     ):
+        if not callable(inspector):
+            raise TypeError("来源列表检查能力必须可调用")
+        self.inspector = inspector
         self.panel = panel
         self.object_kind = object_kind
+        self.title = title
         self.destroyed = False
-        self.version = 0
-        self.after_id = None
-        self.running = None
-        self.pending = False
         self.matches = ()
         self.summaries = ()
+        self.checked_lines = ()
+        self.checked_base = ""
         self.hover_line = None
-        self.executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix=f"ZipatchSource-{object_kind}",
-        )
         self.text = create_managed_text_box(
             parent, title, panel.cfg[field], height=15, mono=True,
-            commits=panel.commits, config=panel.cfg, field=field, page="merge",
+            commits=panel.commits, config=panel.cfg, field=field,
+            page=panel.config_key,
             favorite_key=favorite_key, enable_import_text=True,
             browse_kind=object_kind,
             preserve_trailing_newlines=True, wrap_config_key=wrap_key,
@@ -263,7 +256,6 @@ class SourceListEditor:
         self.status = tk.StringVar(master=self.text, value="待检查")
         summary_row = styled_frame(parent, bg=THEME["bg_panel"])
         summary_row.pack(fill="x", pady=(4, 0))
-
         status_label = tk.Label(
             summary_row, textvariable=self.status, anchor="w", width=1,
             bg=THEME["bg_panel"], fg=THEME["fg_dim"], font=THEME["font_main"],
@@ -271,9 +263,12 @@ class SourceListEditor:
         status_label.pack(side="left", fill="x", expand=True)
         add_tooltip(
             status_label,
-            "绿色有效；黄色重复；红色错误；灰色停用；"
-            "无色待检查或待授权。详细规则见“填写规则”。",
+            "绿色表示该行路径有效；黄色表示确定重复；红色表示该行错误。"
+            "重复未确定不取消合法行的绿色。正式执行仍重新检查。",
         )
+        styled_button(
+            summary_row, "检查报告", self.show_report, compact=True,
+        ).pack(side="right")
         self.editing = ListTextEditing(
             self.text, panel.commits, self.on_text,
         )
@@ -281,83 +276,88 @@ class SourceListEditor:
         self.text._tooltip = PointerSummaryTooltip(self.text)
         self.text.bind("<Motion>", self.on_hover, add="+")
         self.text.bind("<Leave>", self.leave_hover, add="+")
+        from ui.realtime_input import RealtimeInputCheck
+        self.check = RealtimeInputCheck(
+            self.text, self.snapshot, self.inspect_snapshot,
+            self.consume_results, self.display_state,
+            delay_ms=CHECK_DELAY_MS, poll_ms=POLL_MS,
+        )
         self.text.bind("<Destroy>", self.on_destroy, add="+")
         self.base_trace = panel.relative_base_folder.trace_add(
             "write", self.base_changed,
         )
-        self.request()
+        self.check.request()
 
     def prepare_favorite(self, content, display=True):
-        # 与旧文件列表一致：收藏保存表达，不授权或展开链接。
         return clean_rule_quotes(content)
 
+    def snapshot(self):
+        from services.demand_rules import rule_is_relative
+
+        content = self.editing.complete()
+        uses_base = any(
+            rule_is_relative(line) for line in demand_physical_lines(content)
+        )
+        return (
+            content,
+            normalize_windows_display_path(
+                self.panel.relative_base_folder.get(),
+            ) if uses_base else "",
+        )
+
+    def inspect_snapshot(self, snapshot, cancel):
+        content, base = snapshot
+        jobs = tuple(enumerate(demand_physical_lines(content), 1))
+        return _check_jobs(
+            jobs, base, cancel, self.object_kind, self.inspector,
+        )
+
     def on_text(self, content):
-        self.request()
+        if hasattr(self, "check"):
+            self.check.request()
 
     def base_changed(self, *_):
-        self.request()
+        from services.demand_rules import rule_is_relative
 
-    def request(self):
-        if self.destroyed:
-            return
-        self.version += 1
-        self.pending = True
+        if any(
+            rule_is_relative(line)
+            for line in demand_physical_lines(self.editing.complete())
+        ):
+            self.check.request()
+
+    def display_state(self, state):
         self.matches = ()
         self.summaries = ()
-        if self.running is not None:
-            self.running[1].set()
+        self.checked_lines = ()
         self.clear_highlights()
-        self.status.set("待检查")
+        self.status.set(state)
         self.hover_line = None
         self.text._tooltip.hide()
-        if self.after_id is not None:
-            self.text.after_cancel(self.after_id)
-        self.after_id = self.text.after(CHECK_DELAY_MS, self.poll)
+
+    def consume_results(self, snapshot, results):
+        content, base = snapshot
+        lines = tuple(demand_physical_lines(content))
+        expected = set(range(1, len(lines) + 1))
+        if type(results) is not dict or set(results) != expected:
+            raise RuntimeError("来源检查没有准确交付全部独立行")
+        if any(not isinstance(result, DemandMatch) for result in results.values()):
+            raise TypeError("来源检查结果必须是DemandMatch")
+        self.matches = tuple(
+            results[number] for number in range(1, len(lines) + 1)
+        )
+        self.render(lines)
+        self.checked_lines = lines
+        self.checked_base = base
 
     def clear_highlights(self):
         for name in HIGHLIGHTS:
             self.text.tag_remove("source_" + name, "1.0", "end")
 
-    def poll(self):
-        self.after_id = None
-        if self.destroyed:
-            return
-        try:
-            if self.running is not None and self.running[2].done():
-                version, cancel, future = self.running
-                self.running = None
-                try:
-                    results = future.result()
-                except DemandCheckCancelled:
-                    results = None
-                if results is not None and not cancel.is_set() and version == self.version:
-                    lines = demand_physical_lines(self.editing.complete())
-                    self.matches = tuple(
-                        results.get(number) for number in range(1, len(lines) + 1)
-                    )
-                    self.render(lines)
-            if self.running is None and self.pending:
-                self.pending = False
-                content = self.editing.complete()
-                jobs = tuple(enumerate(demand_physical_lines(content), 1))
-                base = normalize_windows_display_path(
-                    self.panel.relative_base_folder.get(),
-                )
-                cancel = Event()
-                future = self.executor.submit(
-                    _check_jobs, jobs, base, cancel, self.object_kind,
-                )
-                self.running = (self.version, cancel, future)
-                self.status.set("检查中")
-        finally:
-            if not self.destroyed and (self.running is not None or self.pending):
-                self.after_id = self.text.after(POLL_MS, self.poll)
-
     def render(self, lines):
         selection = build_demand_selection(self.matches)
         self.clear_highlights()
         summaries = []
-        enabled = errors = waiting = repeated = 0
+        enabled = errors = waiting = repeated = unfinished = 0
         noun = "文件夹" if self.object_kind == "directory" else "文件"
         for number, (raw, match, duplicate) in enumerate(
             zip(lines, self.matches, selection.duplicates), 1,
@@ -369,25 +369,34 @@ class SourceListEditor:
                 summary, tag = "已停用，不参与合并", "disabled"
             else:
                 enabled += 1
-                if match is None:
-                    summary = "待检查"
-                elif match.requires_authorization:
+                if match.requires_authorization:
                     waiting += 1
-                    summary = "涉及链接，执行时选择；后台未进入目标"
+                    summary = (
+                        "涉及链接，执行时选择；后台停在未授权节点，未进入目标"
+                    )
                 elif match.issue:
                     errors += 1
                     summary, tag = match.issue, "error"
                 elif match.disabled:
                     summary, tag = "本次来源路线未接通", "disabled"
-                elif duplicate.determined:
-                    repeated += bool(duplicate.duplicates)
-                    summary = (
-                        f"命中{duplicate.hits}个{noun}；"
-                        f"重复{duplicate.duplicates}个；新增{duplicate.additions}个"
-                    )
-                    tag = "warning" if duplicate.duplicates else "success"
+                elif not match.completed:
+                    unfinished += 1
+                    summary = "该行检查尚未完成"
                 else:
-                    summary = f"命中{duplicate.hits}个{noun}；前序待定，重复尚未确定"
+                    # 路径有效性属于该行；去重确定性属于前缀。
+                    # 前序未知不取消已经完成的合法路径结果。
+                    tag = "success"
+                    summary = f"路径有效；命中{len(match.files)}个{noun}"
+                    if duplicate.determined:
+                        repeated += bool(duplicate.duplicates)
+                        summary += (
+                            f"；重复{duplicate.duplicates}个"
+                            f"；新增{duplicate.additions}个"
+                        )
+                        if duplicate.duplicates:
+                            tag = "warning"
+                    else:
+                        summary += "；前序待定，重复尚未确定"
             summaries.append(summary)
             if tag is not None:
                 self.text.tag_add(
@@ -399,8 +408,51 @@ class SourceListEditor:
             self.text.tag_raise(name)
         self.summaries = tuple(summaries)
         self.status.set(
-            f"启用{enabled}条 · 重复{repeated}条 · "
-            f"错误{errors}条 · 待授权{waiting}条"
+            f"启用{enabled}条 · 确定重复{repeated}条 · "
+            f"错误{errors}条 · 待授权{waiting}条 · 未完成{unfinished}条"
+        )
+
+    def show_report(self):
+        from ui.dialogs import show_rule_help
+        from services.demand_rules import rule_is_relative
+
+        current, base = self.snapshot()
+        fresh = (
+            tuple(demand_physical_lines(current)) == self.checked_lines
+            and base == self.checked_base
+        )
+        uses_base = any(
+            rule_is_relative(line) for line in demand_physical_lines(current)
+        )
+        lines = [
+            "【" + self.title + "实时路径检查报告】",
+            "检查阶段：只读路径元信息与规则匹配",
+            "后台状态：" + self.check.last_event,
+            "当前展示：" + self.status.get(),
+            "相对路径基准：" + (
+                base or "留白" if uses_base else "未使用；没有启用的相对规则"
+            ),
+            "结果对应当前输入：" + ("是" if fresh else "否；旧结果不适用"),
+            "实时检查不授予链接许可或正式执行资格。",
+            "正式使用的列表任一错误，整次执行仍拒绝，不执行通过子集。",
+        ]
+        if fresh:
+            for number, (raw, summary) in enumerate(
+                zip(self.checked_lines, self.summaries), 1,
+            ):
+                lines.extend((
+                    "",
+                    f"第 {number} 行",
+                    "输入原文：" + raw,
+                    "结果：" + (summary or "空白排版，不参与选择"),
+                ))
+        else:
+            lines.append(
+                "尚无对应当前输入的完整行结果；不以旧颜色认证新输入。"
+            )
+        show_rule_help(
+            self.text.winfo_toplevel(), self.title + " — 实时检查报告",
+            "\n".join(lines), width=900, height=650,
         )
 
     def on_hover(self, event):
@@ -428,10 +480,4 @@ class SourceListEditor:
             return
         self.destroyed = True
         self.text._tooltip.hide()
-        if self.after_id is not None:
-            self.text.after_cancel(self.after_id)
-            self.after_id = None
-        if self.running is not None:
-            self.running[1].set()
         self.panel.relative_base_folder.trace_remove("write", self.base_trace)
-        self.executor.shutdown(wait=False, cancel_futures=True)

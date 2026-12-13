@@ -58,20 +58,21 @@ class DraggableFeatureTabs(tk.Frame):
             btn = tk.Button(
                 self,
                 text=item["title"],
-                width=14,
+                # 自然宽度保留完整名称，避免固定字符宽度留下空位或截字。
+                width=0,
                 bg=THEME["bg_btn_selected"] if selected else THEME["bg_btn"],
                 fg=THEME["fg_on_dark"] if selected else THEME["fg_label"],
                 activebackground=THEME["bg_btn_hover"],
                 activeforeground=THEME["fg_on_dark"],
                 relief="sunken" if selected else "raised",
                 bd=1,
-                padx=8,
+                padx=6,
                 pady=4,
                 cursor="hand2",
-                font=THEME["font_main"],
+                font=(THEME["font_main"][0], 9),
                 command=lambda k=key: self.on_select(k),
             )
-            btn.pack(side="left", padx=4)
+            btn.pack(side="left", padx=2)
 
             btn.bind("<Enter>", lambda e, k=key: self.on_enter(k))
             btn.bind("<Leave>", lambda e, k=key: self.on_leave(k))

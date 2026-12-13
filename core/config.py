@@ -250,6 +250,16 @@ def validate_rule_config_source(source):
                     f"配置 {section_name}.{field} 类型无效；原文件未修改。"
                 )
 
+    settings = source.get("settings")
+    if isinstance(settings, dict) and (
+        "progress_log_enabled" in settings
+        and type(settings["progress_log_enabled"]) is not bool
+    ):
+        raise ValueError(
+            "配置 settings.progress_log_enabled 必须是布尔值；"
+            "原文件未修改。"
+        )
+
     if "file_dialog_directories" in source:
         directories = source["file_dialog_directories"]
         if (
@@ -271,8 +281,10 @@ def validate_rule_config_source(source):
     if not isinstance(favorites, dict):
         raise ValueError("配置 favorites 必须是对象；原文件未修改。")
 
-    # 必须先于默认合并检查，防止未知类别或字段被重建过程静默丢弃。
-    # 类别权威来自当前正式配置；名称按收藏消费者的精确字符串定位。
+    # 收藏原始类别和条目先于默认合并严格校验。
+    # 当前默认表定义支持类别，但不授予删除其他类别的资格；
+    # 未知类别、损坏条目及未知字段均明确拒绝，原文件不覆盖。
+    # 名称按消费者的精确字符串定位，正文不按协议内容筛选。
     supported_categories = DEFAULT_CONFIG["favorites"]
     allowed_fields = {"name", "content", "pinned"}
     for key, entries in favorites.items():
@@ -320,69 +332,22 @@ def validate_rule_config_source(source):
             first_names[name] = number
 
 
-def remove_retired_output_config(source):
-    """仅移除已撤销的输出设置，不掩盖其余配置或收藏结构错误。
+def remove_retired_config(source):
+    """清除已退出结构，不翻译旧字段，不改写用户正文。
 
-    保留原解析对象供加载结果比较，确保清理需要正常持久化。
-    已撤销的收藏类别须先清理，不能被未知类别校验阻断启动。
+    保留原解析对象供加载结果比较。仍支持的类别和条目未经
+    重建先进入原严格校验；未知条目字段不在这里静默删除。
     """
     if not isinstance(source, dict):
         return source
     result = dict(source)
-    if "import_directories" in result:
-        # 只迁移原本独立的导入记录，不给浏览入口复制历史。
-        previous = result.pop("import_directories")
-        current = result.get("file_dialog_directories", {})
-        if (
-            type(previous) is not dict or type(current) is not dict
-            or any(
-                type(key) is not str or not key or type(value) is not str
-                for key, value in previous.items()
-            )
-        ):
-            raise ValueError("选择目录历史结构无效；原文件未修改。")
-        current = dict(current)
-        for key, value in previous.items():
-            current.setdefault(f"text.{key}.import", value)
-        result["file_dialog_directories"] = current
-    merge = result.get("merge")
-    if isinstance(merge, dict) and "source_folder" in merge:
-        # 一次性结构迁移；正式业务不再读取旧单目录字段。
-        previous = merge["source_folder"]
-        if type(previous) is not str:
-            raise ValueError("配置 merge.source_folder 必须是字符串；原文件未修改。")
-        merge = dict(merge)
-        merge.setdefault("directory_list_text", previous)
-        merge.setdefault("relative_base_folder", previous)
-        del merge["source_folder"]
-        result["merge"] = merge
-    for page, default_name in (
-        ("scan", "panorama_scan.txt"), ("merge", "merged_code.txt"),
-    ):
-        section = result.get(page)
-        if not isinstance(section, dict):
-            continue
-        section = dict(section)
-        for field in ("output_path", "output_folder", "output_filename"):
-            if field in section and type(section[field]) is not str:
-                raise ValueError(
-                    f"配置 {page}.{field} 必须是字符串；原文件未修改。"
-                )
-        if "output_path" not in section:
-            from core.path_validation import normalize_windows_display_path
-
-            folder = normalize_windows_display_path(section.get("output_folder", ""))
-            name = section.get("output_filename", default_name).strip()
-            # 迁移只组合表达，不观察磁盘、不补猜缺少的文件夹。
-            section["output_path"] = (
-                normalize_windows_display_path(str(Path(folder) / name))
-                if folder and name else ""
-            )
-        section.pop("output_folder", None)
-        section.pop("output_filename", None)
-        result[page] = section
+    result.pop("import_directories", None)
     retired_fields = {
-        "merge": ("ignore_text", "failure_text"),
+        "scan": ("output_folder", "output_filename"),
+        "merge": (
+            "source_folder", "output_folder", "output_filename",
+            "ignore_text", "failure_text",
+        ),
         "restore": (
             "ignore_text", "failure_text",
             "code_header_line", "code_footer_line",
@@ -393,11 +358,6 @@ def remove_retired_output_config(source):
             "restore.ignore_text", "restore.failure_text",
             "restore.code_header_line", "restore.code_footer_line",
         ),
-        "favorites": (
-            "merge_ignore_text", "merge_failure_text",
-            "restore_ignore_text", "restore_failure_text",
-            "restore_code_header_line", "restore_code_footer_line",
-        ),
     }
     for section_name, fields in retired_fields.items():
         section = result.get(section_name)
@@ -406,11 +366,19 @@ def remove_retired_output_config(source):
                 key: value for key, value in section.items()
                 if key not in fields
             }
+    # 未出现在当前默认表中的收藏类别，不当然属于已授权删除的退役项。
+    # 保留原始类别交给严格校验；未知类别阻止加载及后续启动保存，
+    # 不能先过滤用户条目，再以剩余配置合法为由覆盖原文件。
+    # 收藏正文始终是用户数据，不扫描、转换或删除其中的旧协议文字。
     return result
 
 
 def load_user_config(path=None):
-    """只有文件不存在才创建默认配置；损坏或读取故障不重建、不覆盖。"""
+    """启动维护当前结构；严格保护的损坏值不被默认重建掩盖。
+
+    已退出内容先清除，现行原始内容先校验，再规范化和补缺。
+    只有文件不存在才创建默认配置；保存由ConfigSaveManager负责。
+    """
     path = Path(path) if path is not None else get_config_path()
 
     observed = observe_file(path, include_bytes=True)
@@ -425,7 +393,7 @@ def load_user_config(path=None):
             "原配置文件未修改，请修正配置后重新启动。"
         ) from error
 
-    current_source = remove_retired_output_config(source)
+    current_source = remove_retired_config(source)
     validate_rule_config_source(current_source)
     config = normalize_config(deep_merge_config(DEFAULT_CONFIG, current_source))
     return config, config != source
@@ -510,7 +478,12 @@ class SaveResult:
             fact
             + "\n当前已接受内存配置仍可再次保存；"
             "没有自动重试、磁盘回滚或重新执行业务。"
-            + f"\n\n{self.error}"
+            + "\n\n" + str(self.error)
+            + (
+                "\n\n【同次失败的附加说明】\n"
+                + "\n".join(self.error.__notes__)
+                if getattr(self.error, "__notes__", ()) else ""
+            )
         )
 
     @property
@@ -641,7 +614,7 @@ class ConfigSaveManager:
         return snapshot
 
     def _write_snapshot(self, snapshot):
-        """固定目标、必要目录和完整bytes直接消费唯一正式发布。"""
+        """固定目标、目录及完整bytes消费唯一发布，清理故障进入保存结果。"""
         content = snapshot.encode("utf-8")
         self.metrics["write_attempts"] += 1
         start = perf_counter()
@@ -649,6 +622,7 @@ class ConfigSaveManager:
         publication = None
         directory_results = []
         phase = "配置目标固定观察"
+        failure = None
 
         try:
             expected = observe_file(self.path, include_digest=True)
@@ -670,29 +644,37 @@ class ConfigSaveManager:
             except ContentPublicationError as error:
                 publication = error.result
                 raise
-
         except (OSError, ValueError) as error:
-            self.last_save_error = error
+            failure = error
+        finally:
+            try:
+                if artifact is not None:
+                    if artifact._lifecycle in ("attempted", "completed"):
+                        # 程序异常不能恢复旧快照的免写资格。
+                        self.required_write = True
+                        self._pending = True
+                    try:
+                        cleanup_content_artifact(artifact)
+                    except (OSError, ValueError) as cleanup_error:
+                        # 保存仍通过SaveResult交付明确可处理失败。
+                        # 既有业务错误保留，清理错误作为同一次失败的附注。
+                        if failure is None:
+                            failure = cleanup_error
+                            phase = "自有配置成果退出清理"
+                        else:
+                            failure.add_note(str(cleanup_error))
+            finally:
+                self.metrics["publication_seconds"] += perf_counter() - start
+
+        if failure is not None:
+            self.last_save_error = failure
             self._pending = True
-            # 初始观察、准备和发布中的失败都不能认证旧磁盘快照。
-            # 不在失败现场补读来恢复免写资格；下一次明确保存
-            # 必须实际发布当前已接受配置，即使内存改回旧成功值。
             self.required_write = True
             return SaveResult(
-                SaveStatus.FAILED, error, publication,
+                SaveStatus.FAILED, failure, publication,
                 tuple(directory_results), phase,
             )
-        finally:
-            if artifact is not None:
-                # 程序缺陷可能在改变目标后自然传播，缺少正式结果
-                # 不能恢复免写资格。成功结果在下面统一收口。
-                if artifact._lifecycle in ("attempted", "completed"):
-                    self.required_write = True
-                    self._pending = True
-                cleanup_content_artifact(artifact)
-            self.metrics["publication_seconds"] += perf_counter() - start
 
-        # 名称替换指标不把硬链接原对象写回冒充os.replace。
         if publication.mechanism == "atomic_replace":
             self.metrics["successful_replaces"] += 1
         self._saved_snapshot = snapshot
