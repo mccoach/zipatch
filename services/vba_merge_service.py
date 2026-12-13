@@ -986,7 +986,11 @@ def _read_excel_snapshot(reader, output, select_objects, check_cancel, report):
             decision = select_objects(catalog)
         check_cancel()
         if decision is None:
-            raise ValueError("Excel阅读选择已取消，未读取正文或发布成果")
+            from services.excel_read_diagnostics import ExcelReadCancelled
+
+            raise ExcelReadCancelled(
+                "Excel阅读选择已取消，未读取正文或发布成果"
+            )
         fixed = validate_excel_read_decision(catalog, decision)
         sheet_choices = {
             choice.index: choice for choice in catalog.sheets.choices
@@ -1079,7 +1083,8 @@ def _read_excel_snapshot(reader, output, select_objects, check_cancel, report):
 
 def export_open_excel(
     output, *, select_objects, check_cancel, report=None,
-    connection_recovery=None,
+    connection_recovery=None, lifecycle_report=None,
+    interactive_recovery=None,
 ):
     from sys import exception
     from services.excel_read_reader import ExcelReadReader
@@ -1088,10 +1093,16 @@ def export_open_excel(
         raise TypeError("统一导出需要选择和取消能力")
     if report is not None and not callable(report):
         raise TypeError("诊断反馈必须可调用")
+    if lifecycle_report is not None and not callable(lifecycle_report):
+        raise TypeError("范围及资源退出反馈必须可调用")
+    if interactive_recovery is not None and not callable(interactive_recovery):
+        raise TypeError("原有交互锁的用户决定必须可调用")
     with diagnostic_step(report, "初始化原生Excel会话"):
         reader = ExcelReadReader()
     reader.report = report
+    reader.lifecycle_report = lifecycle_report
     reader.connection_recovery = connection_recovery
+    reader.interactive_recovery = interactive_recovery
     try:
         try:
             catalog, codes, sheets, names, fixed, contexts, capture_failures = _capture_excel_snapshot(
@@ -1103,6 +1114,11 @@ def export_open_excel(
             clear_excel_exception_frames(exception())
             with diagnostic_step(report, "释放本线程Excel引用及STA会话"):
                 reader.close()
+            if lifecycle_report is not None:
+                lifecycle_report(
+                    "本线程Excel引用及STA会话已释放；"
+                    "Interactive归还结果以此前交互恢复记录为准。"
+                )
 
         from core.excel_color import explain_sheet_colors
 

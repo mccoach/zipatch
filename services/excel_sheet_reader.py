@@ -156,11 +156,13 @@ class ExcelSheetReader(ExcelNativeSession):
         )
         return self._scope(choice, rectangles)
 
-    def scan_open_workbooks(self, output, check_cancel):
+    def scan_open_workbooks(self, output, check_cancel, *, prepare_workbook=None):
         if self._catalog is not None:
             raise ValueError("工作表任务只能扫描一次")
         if not getattr(self, "_scan_protected", False):
             raise ValueError("目录扫描必须处于本次扫描至采集保护窗口")
+        if prepare_workbook is not None and not callable(prepare_workbook):
+            raise TypeError("工作簿扫描准备能力必须可调用")
         workbooks, choices, notices = [], [], []
         paths, objects = set(), set()
         for instance, (application, application_id, pid) in enumerate(self._applications):
@@ -202,6 +204,12 @@ class ExcelSheetReader(ExcelNativeSession):
                     objects.add(disk.object_identity)
                 paths.add(key)
                 index = len(workbooks)
+                if prepare_workbook is not None:
+                    # 统一读取器先完成工程元信息准备，再固定工作表目录。
+                    # 纯工作表读取器不自行访问VBProject或改变读取范围。
+                    check_cancel()
+                    prepare_workbook(index, workbook)
+                    check_cancel()
                 inventory = tuple(
                     (
                         str(sheet.Name), int(sheet.Type),
@@ -360,30 +368,66 @@ class ExcelSheetReader(ExcelNativeSession):
         return sheet
 
     def _read_scope(self, choice, sheet, expression):
-        """留白使用Excel已用区域；明确范围不裁剪，不检查最大网格。
+        """一次取得UsedRange；明确范围只能缩小，不能扩展读取网格。
 
-        UsedRange可能包含历史格式；原生范围直接展示，不以内容边界
-        截掉空白格式，也不修改工作簿来重置已用区域。
+        UsedRange可能包含历史格式，不以有效数据条数替代它。
+        整行、整列与矩形表达均取交集，不直接读取全网格。
+        不修改工作簿来重置UsedRange。
         """
-        if expression.strip(" "):
-            return parse_sheet_scope(
-                expression, row_count=choice.row_count,
-                column_count=choice.column_count,
-            )
         report = getattr(self, "report", None)
         with diagnostic_step(
-            report, choice.name + " / 获取自动有效范围 UsedRange",
+            report, choice.name + " / 获取读取上限 UsedRange",
         ):
             rectangle = self._rectangle(sheet.UsedRange)
-            scope = self._scope(choice, (rectangle,))
-        if report is not None:
-            report(
-                f"自动有效范围：{choice.name}；{scope.expression}；"
-                f"覆盖{scope.cell_count}个网格位置。"
-                "来源为Excel UsedRange，可能包含历史空白格式；"
-                "不扩展到工作表最大网格。"
+            used = self._scope(choice, (rectangle,))
+            selected = (
+                intersect_scopes(
+                    parse_sheet_scope(
+                        expression, row_count=choice.row_count,
+                        column_count=choice.column_count,
+                    ),
+                    used,
+                )
+                if expression.strip(" ") else used
             )
-        return scope
+
+        def interval_count(intervals):
+            merged = []
+            for first, last in sorted(intervals):
+                if merged and first <= merged[-1][1] + 1:
+                    merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+                else:
+                    merged.append((first, last))
+            return sum(last - first + 1 for first, last in merged)
+
+        rows = interval_count(
+            (member.first_row, member.last_row)
+            for member in selected.rectangles
+        )
+        columns = interval_count(
+            (member.first_column, member.last_column)
+            for member in selected.rectangles
+        )
+        message = (
+            f"读取范围：{choice.name}；"
+            f"UsedRange={used.expression}；UsedRange网格={used.cell_count}；"
+            f"用户范围={expression or '留白，使用UsedRange'}；"
+            f"实际交集={selected.expression or '空'}；"
+            f"实际网格={selected.cell_count}；"
+            f"涉及行={rows}；涉及列={columns}。"
+            "UsedRange可能包含历史格式；布局检查段数不是实际行列数量。"
+        )
+        lifecycle_report = getattr(self, "lifecycle_report", None)
+        if lifecycle_report is not None:
+            lifecycle_report(message)
+        elif report is not None:
+            report(message)
+        if not selected.rectangles:
+            raise ValueError(
+                f"{choice.name}：指定范围与UsedRange没有交集，"
+                "请调整范围或取消本表选择；未开始本表内容读取。"
+            )
+        return selected
 
     def _matrix_values(self, raw, rectangle):
         """连续区域数组严格对应固定几何；不转换标量类型。"""
@@ -1959,10 +2003,7 @@ class ExcelSheetReader(ExcelNativeSession):
             "导出范围确定",
             lambda: (
                 self._read_scope(choice, sheet, expression)
-                if scope_enabled else parse_sheet_scope(
-                    expression, row_count=choice.row_count,
-                    column_count=choice.column_count,
-                )
+                if scope_enabled else self._scope(choice, ())
             ),
             lambda: None, required=True,
         )

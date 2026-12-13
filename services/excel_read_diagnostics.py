@@ -11,6 +11,10 @@ from threading import Lock
 from time import monotonic
 
 
+class ExcelReadCancelled(ValueError):
+    """用户取消读取；不是成功发布、程序故障或设置恢复成功证明。"""
+
+
 class ExcelDiagnosticChannel:
     """完整阶段事件入队；高频位置仅按秒入队，最新位置始终可查询。"""
 

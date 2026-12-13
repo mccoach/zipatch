@@ -7,12 +7,15 @@ from contextlib import contextmanager
 
 
 @contextmanager
-def locked_page(panel):
-    """保存并恢复各控件原状态，嵌套锁定不提前解除外层锁。"""
+def locked_page(panel, *, excluded_widgets=()):
+    """恢复原控件状态；明确的任务取消按钮可保留交互能力。"""
     locked = []
+    excluded_widgets = tuple(excluded_widgets)
 
     def lock(parent):
         for widget in parent.winfo_children():
+            if widget in excluded_widgets:
+                continue
             if isinstance(
                 widget,
                 (tk.Text, tk.Entry, tk.Button, tk.Checkbutton, tk.Radiobutton),

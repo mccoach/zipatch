@@ -49,13 +49,20 @@ class VbaMergePanel(BasePanel):
             setattr(self, field, variable)
         actions = styled_frame(body, bg=THEME["bg_panel"])
         actions.pack(side="bottom", fill="x", pady=(10, 0))
+        self.cancel_button = styled_button(
+            actions, "终止导出", self.cancel_export, danger=True,
+        )
+        self.cancel_button.configure(state="disabled")
+        self.cancel_button.pack(side="right", padx=(8, 0))
         styled_button(
             actions, "扫描已打开工作簿", self.run, accent=True,
         ).pack(side="right")
         tk.Label(
             body,
             text="使用步骤：扫描已打开工作簿 → 选择对象、范围和内容 → 导出阅读文本\n\n"
-                 "• VBA代码与工作表可独立选择；范围留白使用UsedRange，明确范围不裁剪。\n"
+                 "• VBA代码与工作表可独立选择；留白使用UsedRange，明确范围与UsedRange取交集。\n"
+                 "• 整行／整列不直接展开全网格；实际范围及涉及行列数见运行日志。\n"
+                 "• 任务过大可点击“终止导出”；等待当前调用返回并完成资源归还，不强制打断Excel。\n"
                  "• UserForm同时读取设计与控件；工作表交互对象覆盖整张所选表，ActiveX仅外层。\n"
                  "• 公式与当前结果独立选择；格式、验证、显示等慢项按需勾选。\n"
                  "• 名称及绑定只记录表达式，不访问引用目标；敏感内容和资源按既定边界处理。\n"
@@ -79,7 +86,9 @@ class VbaMergePanel(BasePanel):
         startup_completed = False
         try:
             stack.enter_context(self.commits.operation())
-            stack.enter_context(locked_page(self))
+            stack.enter_context(locked_page(
+                self, excluded_widgets=(self.cancel_button,),
+            ))
             cfg = self.prepare({"output_path", "force_overwrite", "open_after_done"})
             if cfg is None:
                 return
@@ -102,7 +111,11 @@ class VbaMergePanel(BasePanel):
 
             def check_cancel():
                 if cancelled.is_set():
-                    raise ValueError("Excel读取已取消，停止后续读取或发布")
+                    from services.excel_read_diagnostics import ExcelReadCancelled
+                    raise ExcelReadCancelled(
+                        "Excel读取已请求终止，停止后续读取或发布；"
+                        "资源归还结果由退出记录单独确认。"
+                    )
 
             def request(kind, value):
                 check_cancel()
@@ -131,6 +144,10 @@ class VbaMergePanel(BasePanel):
                     select_objects=choose, check_cancel=check_cancel,
                     report=diagnostics,
                     connection_recovery=recover_connection,
+                    lifecycle_report=lambda message:
+                    requests.put(("diagnostic", message)),
+                    interactive_recovery=lambda description:
+                    request("interactive", description),
                 )
             except RuntimeError:
                 executor.shutdown(wait=False, cancel_futures=True)
@@ -143,6 +160,7 @@ class VbaMergePanel(BasePanel):
 
             }
             transferred = True
+            self.cancel_button.configure(state="normal")
             self.set_status("正在连接Excel；请先结束单元格编辑或Excel对话框")
             self.log("Excel：统一扫描已打开对象的模块与工作表")
             if diagnostics is not None:
@@ -169,6 +187,24 @@ class VbaMergePanel(BasePanel):
                 if running["after"] is None:
                     running["after"] = self.after(50, self._poll)
 
+    def cancel_export(self):
+        """只通知本次后台取消；真实退出前保留页面锁及原Future。"""
+        running = self._running
+        if running is None or running["cancelled"].is_set():
+            return
+        running["cancelled"].set()
+        running["answer"]["value"] = None
+        running["ready"].set()
+        self.cancel_button.configure(state="disabled")
+        self.app.status_var.set(
+            "正在终止导出，等待当前Excel调用返回及资源归还"
+        )
+        self.log(
+            "用户请求终止Excel导出；不能强制打断已发起的COM调用。"
+            "等待同一后台退出，不启动新任务，不保存或关闭Excel。"
+            "若成果已经正式发布，终止请求不能撤销已发布文件。"
+        )
+
     def _finish_running(self):
         running, self._running = self._running, None
         if running is None:
@@ -180,6 +216,7 @@ class VbaMergePanel(BasePanel):
             running["after"] = None
         running["executor"].shutdown(wait=False, cancel_futures=True)
         running["stack"].close()
+        self.cancel_button.configure(state="disabled")
 
     def _poll(self):
         running = self._running
@@ -199,6 +236,31 @@ class VbaMergePanel(BasePanel):
                 kind, value = requested
                 if kind == "diagnostic":
                     self.log("Excel阅读诊断：\n" + value)
+                    return
+                if running["cancelled"].is_set():
+                    # 取消后只保留退出日志，不再弹出排队中的决定窗口。
+                    running["answer"]["value"] = None
+                    running["ready"].set()
+                    return
+                if kind == "interactive":
+                    from ui.excel_task_decision import choose_excel_task_action
+
+                    returned = False
+                    try:
+                        self.app.status_var.set("等待用户处理Excel原有交互锁")
+                        running["answer"]["value"] = choose_excel_task_action(
+                            self.root, "Excel原有交互锁 — 用户主动处理",
+                            value,
+                            (
+                                ("unlock", "主动解锁并继续"),
+                                ("cancel", "取消导出"),
+                            ),
+                        )
+                        returned = True
+                    finally:
+                        if not returned:
+                            running["cancelled"].set()
+                        running["ready"].set()
                     return
                 if kind == "connection":
                     from ui.excel_task_decision import choose_excel_task_action
@@ -239,11 +301,26 @@ class VbaMergePanel(BasePanel):
                 if self._running is not running:
                     return
                 self.set_status("正在一次采集所选代码与工作表...")
-            if not running["future"].done():
+            if not running["future"].done() or not running["requests"].empty():
                 return
+            # Future退出后不会再生产请求；必要退出记录全部消费完毕，
+            # 才发布最终结果和归还页面锁，不丢失尾部恢复证据。
             completed = True
             failure = running["future"].exception()
             if failure is not None:
+                from services.excel_read_diagnostics import ExcelReadCancelled
+
+                if isinstance(failure, ExcelReadCancelled):
+                    self.log(
+                        "Excel导出已终止，后台已真实退出，未发布本次新成果。"
+                        "已有输出文件保留；交互归还及STA释放见本次退出记录。"
+                    )
+                    if running["diagnostics"] is not None:
+                        running["diagnostics"].finish(
+                            "用户终止，后台已经退出，未发布本次新成果。"
+                        )
+                    self.app.status_var.set("Excel导出已终止")
+                    return
                 detail = "".join(format_exception(
                     type(failure), failure, failure.__traceback__,
                 ))
