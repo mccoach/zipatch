@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from services.excel_failure import clear_excel_exception_frames
 
-from core.excel_patch import CODE_OPS, code_lines, parse_excel_patch
+from core.excel_patch import CODE_OPS, compare_vba_code, parse_excel_patch
 from services.excel_native_session import ExcelNativeSession
 from services.excel_patch_reporter import (
     ExcelPatchPreview, format_excel_execution, prepare_excel_preview,
@@ -92,6 +92,24 @@ def _run(session, patch, execute, confirm, check_cancel, report):
     current = ""
     completed = []
     events = []
+    code_verifications = []
+
+    def verify_code(expected, actual, *, final=False):
+        """同次回读交付纯比较；进度关闭也保留正式差异报告。"""
+        comparison = compare_vba_code(expected, actual)
+        code_verifications.append(
+            current + " / " + stage + "：" + comparison.description
+        )
+        if not comparison.matches:
+            message = (
+                "最终代码内容或内部行结构与预期不符；保留现场及副本。"
+                if final else
+                "本组件原代码存在非容错差异；停止，不覆盖后来正文。"
+            )
+            if final:
+                raise OSError(message + "\n" + comparison.description)
+            raise ValueError(message + "\n" + comparison.description)
+        return comparison
 
     def failure_text(error):
         completed_ids = {
@@ -116,6 +134,8 @@ def _run(session, patch, execute, confirm, check_cancel, report):
             f"- {entry['component']} / {entry['step']}；正常返回={entry['returned']}"
             for entry in events
         )
+        lines.extend(("", "【代码比较结果】"))
+        lines.extend(code_verifications or ("尚未进行代码比较。",))
         lines.extend((
             "", "失败原因：" + str(error),
             "停止后续；前序及当前部分修改可能保留，不自动回滚或重试。",
@@ -234,8 +254,7 @@ def _run(session, patch, execute, confirm, check_cancel, report):
                 if plan.original_code is not None:
                     stage = "本组件原代码复核"
                     guard()
-                    if _read_code(component) != plan.original_code:
-                        raise ValueError("本组件原代码偏离预演；未覆盖后来正文")
+                    verify_code(plan.original_code, _read_code(component))
                 if plan.properties and not plan.add:
                     stage = "本窗体原属性复核"
                     for field, prop, original in form_properties[plan.component]:
@@ -303,11 +322,8 @@ def _run(session, patch, execute, confirm, check_cancel, report):
                     guard()
                     if plan.original_code is not None and (
                         plan.new_name is not None or plan.properties
-                    ) and _read_code(component) != plan.original_code:
-                        raise ValueError(
-                            "改名或设计属性联动了原代码；停止，"
-                            "请从最新导出重新生成代码包，不覆盖联动正文"
-                        )
+                    ):
+                        verify_code(plan.original_code, _read_code(component))
                     module = component.CodeModule
                     count = module.CountOfLines
                     if type(count) is not int or count < 0:
@@ -318,8 +334,7 @@ def _run(session, patch, execute, confirm, check_cancel, report):
                         mutation("插入完整代码", lambda: module.InsertLines(1, plan.final_code))
                     stage = "最终代码完整回读"
                     actual_code = _read_code(component)
-                    if code_lines(actual_code) != code_lines(plan.final_code):
-                        raise OSError("最终代码物理行与预期不符；保留现场及副本")
+                    verify_code(plan.final_code, actual_code, final=True)
                     # 回读是本组件成果核验，不在后续每个OP中重复全文读取。
                     if report is not None:
                         report("完整代码核验完成：" + current)
@@ -339,6 +354,13 @@ def _run(session, patch, execute, confirm, check_cancel, report):
             stage = "整任务结束检查"
             guard()
             execution_text = format_excel_execution(preview, tuple(completed), backup)
+            execution_text += (
+                "\n【代码比较结果】\n"
+                + "\n".join(
+                    code_verifications or ("本包没有代码正文比较。",)
+                )
+                + "\n"
+            )
         return ExcelPatchResult(
             preview.preview_text + "\n" + execution_text,
             backup, True, preview, execution_text, "completed",

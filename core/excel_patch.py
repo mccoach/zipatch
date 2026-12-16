@@ -85,6 +85,264 @@ def code_lines(text):
     return tuple(normalized.split("\n"))
 
 
+# 只折叠ASCII标识符字母；不使用Unicode casefold扩张等价范围。
+_VBA_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+)
+_VBA_NUMBER = re.compile(
+    r"(?:&[Hh][0-9A-Fa-f]+[&%]?|&[Oo][0-7]+[&%]?|"
+    r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)"
+    r"(?:[EeDd][+-]?[0-9]+)?[%&!#@]?)"
+)
+_VBA_TYPE_SUFFIXES = "$%&!#@"
+_VBA_DOUBLE_SYMBOLS = frozenset(("<=", ">=", "<>", ":="))
+
+
+@dataclass(frozen=True)
+class VbaCodeComparison:
+    """纯比较结果，不持有COM，不改变预期或回读正文。"""
+
+    matches: bool
+    description: str
+
+
+def _vba_identifier_start(character):
+    return character == "_" or character.isalpha()
+
+
+def _vba_identifier_part(character):
+    return character == "_" or character.isalnum()
+
+
+def _vba_line_tokens(line):
+    """有限词法比较，不校验编译或证明业务等价。
+
+    水平空白只在已经识别的token之间忽略。
+    字符串、注释、字面量、类型后缀和复合符号保持原文。
+    不明确的行严格比较，不尝试修复或猜测语法。
+    """
+    tokens = []
+    index = 0
+    statement_start = True
+
+    def accept(kind, value, column):
+        tokens.append((kind, value, column + 1))
+
+    while index < len(line):
+        character = line[index]
+        if character in " \t":
+            index += 1
+            continue
+        start = index
+
+        if character == "'":
+            accept("注释", line[index:], start)
+            break
+
+        if character == '"':
+            index += 1
+            while index < len(line):
+                if line[index] != '"':
+                    index += 1
+                elif index + 1 < len(line) and line[index + 1] == '"':
+                    index += 2
+                else:
+                    index += 1
+                    break
+            else:
+                return (("严格原文", line, 1),)
+            accept("字符串", line[start:index], start)
+            statement_start = False
+            continue
+
+        if character == "[":
+            end = line.find("]", index + 1)
+            if end < 0:
+                return (("严格原文", line, 1),)
+            # 括号名称可能包含特殊字符；保守保持完整原文。
+            index = end + 1
+            accept("括号名称", line[start:index], start)
+            statement_start = False
+            continue
+
+        if character == "#":
+            # 条件编译指令的#不是日期；只在后续以数字开始时识别日期。
+            following = index + 1
+            while following < len(line) and line[following] in " \t":
+                following += 1
+            if following < len(line) and line[following] in "0123456789":
+                end = line.find("#", following)
+                if end < 0:
+                    return (("严格原文", line, 1),)
+                index = end + 1
+                accept("日期字面量", line[start:index], start)
+                statement_start = False
+                continue
+
+        number = _VBA_NUMBER.match(line, index)
+        if number is not None:
+            index = number.end()
+            accept("数字字面量", line[start:index], start)
+            statement_start = False
+            continue
+
+        if _vba_identifier_start(character):
+            index += 1
+            while index < len(line) and _vba_identifier_part(line[index]):
+                index += 1
+            spelling = line[start:index]
+            lowered = spelling.translate(_VBA_ASCII_LOWER)
+
+            if (
+                statement_start and lowered == "rem"
+                and (index == len(line) or line[index] in " \t")
+            ):
+                # Rem关键字大小写可变，后面的注释正文逐字符保留。
+                accept("标识符", lowered, start)
+                accept("注释", line[index:], index)
+                break
+
+            if spelling == "_" and not line[index:].strip(" \t"):
+                if start == 0 or line[start - 1] not in " \t" or not tokens:
+                    return (("严格原文", line, 1),)
+                accept("显式续行", "_", start)
+                break
+
+            if index < len(line) and line[index] in _VBA_TYPE_SUFFIXES:
+                # 紧邻名称的后缀与分离符号不能互换。
+                lowered += line[index]
+                index += 1
+            accept("标识符", lowered, start)
+            statement_start = lowered in ("then", "else")
+            continue
+
+        pair = line[index:index + 2]
+        if pair in _VBA_DOUBLE_SYMBOLS:
+            index += 2
+            accept("符号", pair, start)
+            statement_start = False
+            continue
+
+        if character in "():,.+-*/\\^=&<>;!#":
+            index += 1
+            accept("符号", character, start)
+            statement_start = character == ":"
+            continue
+
+        # 未覆盖字符、控制字符及不明确语法不获得空白容错资格。
+        return (("严格原文", line, 1),)
+
+    return tuple(tokens)
+
+
+def _vba_comparison_rows(lines):
+    """只忽略模块首尾纯空白行，内部物理行及位置保持。
+
+    末尾空行若紧接显式续行，不裁掉它，避免掩盖续行结构改变。
+    """
+    first = 0
+    last = len(lines)
+    while first < last and not lines[first].strip(" \t"):
+        first += 1
+    while last > first and not lines[last - 1].strip(" \t"):
+        last -= 1
+    if last > first and lines[last - 1].rstrip(" \t").endswith("_"):
+        last = len(lines)
+    return tuple(
+        (number + 1, _vba_line_tokens(lines[number]))
+        for number in range(first, last)
+    )
+
+
+def _vba_token_signature(tokens):
+    return tuple((kind, value) for kind, value, _ in tokens)
+
+
+def _vba_difference_description(expected_lines, actual_lines, expected_rows, actual_rows):
+    """只截短诊断片段，完整预期和实际正文不参与裁剪。"""
+    heading = (
+        f"原始物理行：预期={len(expected_lines)}，实际={len(actual_lines)}；"
+        f"去除允许首尾排版后：预期={len(expected_rows)}，实际={len(actual_rows)}。"
+    )
+    for row_index in range(max(len(expected_rows), len(actual_rows))):
+        expected = expected_rows[row_index] if row_index < len(expected_rows) else None
+        actual = actual_rows[row_index] if row_index < len(actual_rows) else None
+        if expected is None or actual is None:
+            return (
+                heading + "\n内部物理行或正文数量不同；"
+                f"首个差异比较行={row_index + 1}；"
+                f"预期原行={expected[0] if expected else '正文结束'}；"
+                f"实际原行={actual[0] if actual else '正文结束'}。"
+            )
+        if _vba_token_signature(expected[1]) == _vba_token_signature(actual[1]):
+            continue
+
+        expected_tokens, actual_tokens = expected[1], actual[1]
+        for token_index in range(max(len(expected_tokens), len(actual_tokens))):
+            left = expected_tokens[token_index] if token_index < len(expected_tokens) else None
+            right = actual_tokens[token_index] if token_index < len(actual_tokens) else None
+            if left is not None and right is not None and left[:2] == right[:2]:
+                continue
+
+            def detail(token, row):
+                if token is None:
+                    return f"原行{row}：行结束"
+                kind, value, column = token
+                snippet = repr(value[:160])
+                if len(value) > 160:
+                    snippet += "（仅诊断片段截短）"
+                return f"原行{row}、列{column}，{kind}={snippet}"
+
+            return (
+                heading + "\n首个非容错差异："
+                f"比较行{row_index + 1}、token {token_index + 1}。"
+                + "\n预期：" + detail(left, expected[0])
+                + "\n实际：" + detail(right, actual[0])
+            )
+    raise RuntimeError("不一致代码没有定位到差异")
+
+
+def compare_vba_code(expected, actual):
+    """唯一代码接受规则；不执行VBA，不改变输入或定位原文。
+
+    允许ASCII标识符大小写、token间水平空白及安全首尾空白行。
+    内部换行、续行、字符串、注释、字面量及其他符号严格比较。
+    """
+    expected_lines = code_lines(expected)
+    actual_lines = code_lines(actual)
+    if expected_lines == actual_lines:
+        return VbaCodeComparison(
+            True,
+            f"逐行原文一致；预期/实际物理行={len(expected_lines)}。"
+            "仅统一换行表示及一个结束换行。",
+        )
+
+    expected_rows = _vba_comparison_rows(expected_lines)
+    actual_rows = _vba_comparison_rows(actual_lines)
+    matches = (
+        len(expected_rows) == len(actual_rows)
+        and all(
+            _vba_token_signature(left[1]) == _vba_token_signature(right[1])
+            for left, right in zip(expected_rows, actual_rows)
+        )
+    )
+    if matches:
+        return VbaCodeComparison(
+            True,
+            "允许的表示差异已接受：ASCII标识符大小写、token间水平空白"
+            "或模块首尾纯空白行。"
+            f"原始物理行：预期={len(expected_lines)}，实际={len(actual_lines)}；"
+            f"保留内部结构的比较行={len(expected_rows)}。"
+            "未证明差异全部由宿主产生；未进行编译或业务验证。",
+        )
+    return VbaCodeComparison(
+        False,
+        _vba_difference_description(
+            expected_lines, actual_lines, expected_rows, actual_rows,
+        ),
+    )
+
+
 def validate_component_name(name):
     if (
         type(name) is not str or not 1 <= len(name) <= 31

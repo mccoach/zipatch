@@ -67,7 +67,7 @@ class ZipatchApp:
 
     def build_ui(self):
         root = self.root
-        root.title("智派-文本代码修改合并助手 Zipatch v4.0.1-20261214" \
+        root.title("智派-文本代码修改合并助手 Zipatch v4.1.0-20261214" \
         "  ")
         root.protocol("WM_DELETE_WINDOW", self.close_application)
         root.resizable(True, True)

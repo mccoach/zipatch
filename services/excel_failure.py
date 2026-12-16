@@ -9,6 +9,15 @@
 from traceback import clear_frames
 
 
+class ExcelTaskCancelled(Exception):
+    """用户主动取消；不代表业务失败或资源归还已经成功。
+
+    不继承输入错误，避免准备阶段将取消转成可重试故障，
+    或执行层将其包装成修改、恢复失败。
+    资源归还失败仍由对应保障能力单独报告。
+    """
+
+
 class ExcelSettingsRestoreError(OSError):
     """恢复失败仍阻断成功；业务失败在主要文字中直接可见。"""
 

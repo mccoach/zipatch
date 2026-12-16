@@ -337,6 +337,26 @@ class ExcelPatchPanel(PatchInteraction, BasePanel):
             finished = True
             failure = running["future"].exception()
             if failure is not None:
+                from services.excel_failure import ExcelTaskCancelled
+
+                if isinstance(failure, ExcelTaskCancelled):
+                    task_label = (
+                        "Excel信息修改" if running["task"] == "patch"
+                        else "Excel整本恢复"
+                    )
+                    content = (
+                        task_label + "已取消，后台已真实退出。\n"
+                        + str(failure)
+                        + "\n本次取消不重新执行任务。"
+                    )
+                    self.log(content)
+                    self.finish_result(
+                        running["section"] + "\n"
+                        + self.result_section("任务已取消", content),
+                        outcome=task_label + "已取消；结果保存不会重新执行任务",
+                    )
+                    self.app.status_var.set(task_label + "已取消")
+                    return
                 if isinstance(failure, ExcelPatchExecutionError):
                     if failure.backup_path:
                         self.last_backup_path = failure.backup_path

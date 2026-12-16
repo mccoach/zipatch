@@ -140,8 +140,13 @@ class ExcelReadSelection:
                 sheet_parent = len(nodes)
                 nodes.append(ExcelReadNode("工作表", parent))
                 for choice in workbook.sheets:
+                    # 只消费扫描目录已有状态，不访问Excel或改变工作表可见性。
+                    label = choice.name + {
+                        0: "【隐藏】",
+                        2: "【深度隐藏】",
+                    }.get(choice.visible, "")
                     nodes.append(ExcelReadNode(
-                        choice.name, sheet_parent, ("sheet", choice.index),
+                        label, sheet_parent, ("sheet", choice.index),
                     ))
 
         self.nodes = tuple(nodes)

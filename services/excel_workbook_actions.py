@@ -14,7 +14,7 @@ from pathlib import Path
 from core.file_observation import observe_file
 from core.recovery_paths import checked_chain
 from core.vba_text import validate_excel_filename
-from services.excel_failure import ExcelSettingsRestoreError
+from services.excel_failure import ExcelSettingsRestoreError, ExcelTaskCancelled
 
 
 def path_key(value):
@@ -127,7 +127,8 @@ def temporary_application_settings(session, application, settings):
                 failures, primary_error,
             )
             if primary_error is not None and not isinstance(
-                primary_error, (session.com_error, OSError, ValueError),
+                primary_error,
+                (session.com_error, OSError, ValueError, ExcelTaskCancelled),
             ):
                 # 不把程序缺陷改成可处理的业务错误。
                 # 原异常继续传播；完整诊断同时保留设置归还失败。

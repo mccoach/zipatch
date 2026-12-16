@@ -10,8 +10,10 @@ from queue import Empty, Queue
 from threading import Lock
 from time import monotonic
 
+from services.excel_failure import ExcelTaskCancelled
 
-class ExcelReadCancelled(ValueError):
+
+class ExcelReadCancelled(ExcelTaskCancelled, ValueError):
     """用户取消读取；不是成功发布、程序故障或设置恢复成功证明。"""
 
 
@@ -92,8 +94,13 @@ def diagnostic_step(report, label):
             else:
                 # completed区分本步骤失败与外层异常期间的正常清理。
                 error_type, error, trace = sys.exc_info()
-                detail = (
-                    "".join(traceback.format_exception(error_type, error, trace))
-                    if error is not None else "步骤未正常返回"
-                )
-                report(f"失败：{label}；耗时{elapsed:.3f}秒\n{detail}")
+                if isinstance(error, ExcelTaskCancelled):
+                    report(
+                        f"已取消：{label}；耗时{elapsed:.3f}秒\n{error}"
+                    )
+                else:
+                    detail = (
+                        "".join(traceback.format_exception(error_type, error, trace))
+                        if error is not None else "步骤未正常返回"
+                    )
+                    report(f"失败：{label}；耗时{elapsed:.3f}秒\n{detail}")

@@ -193,7 +193,12 @@ class ExcelNativeSession:
                 if decision == "retry":
                     continue
                 if decision == "cancel":
-                    raise ValueError("Excel连接已取消，未继续本次任务") from error
+                    from services.excel_failure import ExcelTaskCancelled
+
+                    raise ExcelTaskCancelled(
+                        "用户已取消Excel连接，停止本次任务；"
+                        "未因本次连接开始正文采集或工作修改。"
+                    ) from None
                 raise TypeError("Excel连接决定必须为retry或cancel") from error
 
     def close(self):

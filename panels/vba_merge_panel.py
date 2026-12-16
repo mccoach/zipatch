@@ -308,18 +308,21 @@ class VbaMergePanel(BasePanel):
             completed = True
             failure = running["future"].exception()
             if failure is not None:
-                from services.excel_read_diagnostics import ExcelReadCancelled
+                from services.excel_failure import ExcelTaskCancelled
 
-                if isinstance(failure, ExcelReadCancelled):
+                if isinstance(failure, ExcelTaskCancelled):
                     self.log(
-                        "Excel导出已终止，后台已真实退出，未发布本次新成果。"
-                        "已有输出文件保留；交互归还及STA释放见本次退出记录。"
+                        "Excel导出已取消，后台已真实退出。\n"
+                        + str(failure)
+                        + "\n已有输出文件保留；"
+                        "交互归还及STA释放见本次退出记录。"
                     )
                     if running["diagnostics"] is not None:
                         running["diagnostics"].finish(
-                            "用户终止，后台已经退出，未发布本次新成果。"
+                            "用户已取消，后台已经退出；"
+                            "资源归还见本次退出记录。"
                         )
-                    self.app.status_var.set("Excel导出已终止")
+                    self.app.status_var.set("Excel导出已取消")
                     return
                 detail = "".join(format_exception(
                     type(failure), failure, failure.__traceback__,

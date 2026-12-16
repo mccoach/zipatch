@@ -1,143 +1,17 @@
 # -*- coding: utf-8 -*-
 
-"""Excel运行时唯一协议正文；不执行外部Markdown。"""
-
-PATCH_PROTOCOL_DOC_SOURCE_PATH = ""
-PATCH_PROTOCOL_DOC_SOURCE_SHA256 = ""
-PATCH_PROTOCOL_DOC_UPDATED_AT = ""
-
-PATCH_PROTOCOL_DOC_TEXT = r"""# Excel信息修改协议
-
-协议：ZIPATCH_EXCEL_V1。一包一个当前已打开工作簿。
-供AI生成完整修改包，不是ZIPATCH_V3源码文件包或阅读报告。
-
-## 安全与流程
-
-完整解析、预演、确认 → SaveCopyAs同目录副本 → 内存修改 → 回读。
-副本名：原名_YYYYMMDDHHMMSS.原扩展名；同秒冲突停止，不覆盖。
-不自动保存、关闭或重开原工作簿，不运行宏或窗体，不主动编译或刷新。
-失败停止，前序及当前部分改变可能保留，不自动回滚或重试。
-工作期间停止其他自动化、刷新及共同编辑；Interactive不是事务锁。
-工作簿须有完整保存路径、唯一命中、可写、无VBA签名、工程处于设计状态。
-不修改信任，不解除保护。
-接口接通不等于全部Office环境已经实测。
-
-## 原文结构
-
-<<ZIPATCH_EXCEL_V1 boundary="ZIPATCH_BOUNDARY_EXAMPLE_20261208221300_M7R4K9Q2">>
----WORKBOOK
-E:\测试\业务副本.xlsm
-ZIPATCH_BOUNDARY_EXAMPLE_20261208221300_M7R4K9Q2
----OP replace_code id="op001" kind="standard"
----COMPONENT
-Module1
-ZIPATCH_BOUNDARY_EXAMPLE_20261208221300_M7R4K9Q2
----CODE
-Option Explicit
-ZIPATCH_BOUNDARY_EXAMPLE_20261208221300_M7R4K9Q2
----END_OP
-<</ZIPATCH_EXCEL_V1>>
-
-实际包首尾独占行；包内不放Markdown围栏或包外说明。
-WORKBOOK必须是完整绝对路径，不加外层引号。
-boundary以ZIPATCH_BOUNDARY_开头，至少32字符，只含ASCII字母数字、_.-；
-AI生成包含14位时间码，不能与正文独占行冲突，全包统一。
-id全包唯一，只含ASCII字母数字、下划线、短横线。
-原文不转义；块最后一行到boundary的换行是分隔符。
-需要源码真实尾换行时保留对应空行。
-CODE、NEW允许为空。写入转CRLF，一个尾换行作为结束符，额外尾空行保留。
-不使用PATH、CONTENT、if_exists或自创字段。
-
-## 类型及操作
-
-kind：standard=1；class=2；userform=3；document=100。
-COMPONENT始终填写修改前VBComponent名称。
-工作表使用CodeName，不使用标签；工作簿模块不假定名为ThisWorkbook。
-
-| OP | 头参数 | 原文块 |
-| --- | --- | --- |
-| add_component | id、kind | COMPONENT、CODE；userform可另带PROPERTIES |
-| replace_code | id、kind | COMPONENT、CODE |
-| replace_exact | id、kind、count | COMPONENT、OLD、NEW |
-| replace_between | id、kind | COMPONENT、START_MARKER、END_MARKER、CODE |
-| rename_component | id、kind | COMPONENT、NEW_NAME |
-| delete_component | id、kind | COMPONENT |
-| rename_sheet | id、kind | COMPONENT、NEW_NAME |
-| set_form_properties | id、kind | COMPONENT、PROPERTIES |
-
-新增／删除只允许standard、class、userform，不允许document。
-UserForm删除包括整个设计和控件；清空代码不会删除组件或宿主。
-改名不自动重构代码、宏绑定或外部引用。
-组件名以字母开头，最多31字符，仅字母数字下划线；还须被原生宿主接受。
-rename_sheet只允许document且对应普通工作表，修改标签而不是CodeName。
-工作表标签最多31字符，不含[]:*?/\及控制字符，不以单引号开头或结尾。
-本阶段不开放工作表增删、控件树、单元格、引用及任意COM操作。
-
-## 窗体属性
-
-set_form_properties只允许kind="userform"。
-PROPERTIES为非空严格JSON对象，字段不重复。
-Caption、Tag：字符串。
-Enabled、ShowModal：布尔值。
-StartUpPosition：整数0、1、2、3。
-Left、Top、Width、Height：有限数字，单位为点；尺寸必须大于0。
-位置相对于原生窗体坐标含义，不推测运行界面。
-尺寸回读允许不超过半点的原生舍入；其他属性按原类型和值核验。
-不支持字段整包拒绝，不开放动态任意属性调用。
-
-示例原文块：
----PROPERTIES
-{"Caption":"录入窗口","Width":480,"Height":320,"Enabled":true,"StartUpPosition":1}
-本包boundary
-
-## 组合与定位
-
-同组件局部替换基于同一原代码，原区间不重叠，一次组合全文。
-replace_exact：count为规范正整数，OLD非空，非重叠命中数恰好等于count。
-replace_between：开始锚点全文唯一，结束锚点在开始完整结束后恰好一处；
-区间包含两个锚点，希望保留的锚点必须写回CODE。
-全文替换不能重复或与局部替换混用。
-新增和删除不能与同组件其他OP混用；新增携带最终初始状态。
-不支持名称交换、先删复用同名、按本包改名后的名称继续定位。
-同窗体每个属性只能设置一次。
-代码可与组件改名、窗体属性组合；先改名称和属性，再写代码。
-这些动作若联动了原代码，停止，不用旧成果覆盖；依据最新导出生成新包。
-工作表标签改名必须单独成包，只包含rename_sheet，避免旧代码覆盖宿主联动。
-DeleteLines与InsertLines不是原子事务。
-每个实际改代码组件一次最终全文回读，不逐OP发布中间代码。
-整包任一预演失败不执行通过子集。
-
-## 独立恢复备份
-
-页面“恢复备份”：扫描已打开工作簿选择目标，再从目标所在文件夹选择来源。
-选择来源后选择磁盘版本、内存版本或取消。
-磁盘版本使用最近保存的文件，不含未保存修改，不要求来源关闭。
-内存版本使用已打开来源的当前最新内容，SaveCopyAs生成独立临时材料，
-不保存来源原文件；正在输入的单元格须先确认。
-准备失败可重试、返回版本选择或取消，保持当前目标和来源。
-材料取得后固定版本，不因来源随后编辑而替换材料。
-正式目标保护、关闭、替换和重开仍只执行一次，失败不整段重试。
-没有自动认证备份归属，最终确认必须核对目标和来源。
-一次确认后保存原名_恢复前_YYYYMMDDHHMMSS.原扩展名。
-准备来源的独立替换成果 → 关闭目标不保存 → 确认已关闭 →
-替换原路径 → 不更新链接、禁用VBA宏和事件重开 → 恢复临时设置。
-来源备份与恢复前副本都保留。
-目标须只有一个窗口，来源目标扩展名一致且是独立普通文件。
-不支持共享硬链接、特殊密码流程或Excel 4.0宏样本。
-宏安全设置不禁用Excel 4.0宏；不保证重开绝无提示、计算或连接行为。
-失败分别报告关闭、替换、重开状态；不自动回滚或换来源。
-替换成功而重开失败时磁盘已改变，不能称为原文件未修改。
-普通修改失败不会隐式启动整本恢复。
-
-## 生成、报告与维护
-
-使用真实路径、组件名、类型和原文，不猜锚点，不放省略或占位代码。
-预演显示共同组件及属性、名称目标，失败通过id定位。
-副本非空及接口返回不等于副本内容已经独立验收。
-结果保存失败不重新执行Excel操作。
-修改成功提示尚未由程序保存，用户自行决定保存。
-执行前可拒绝确认，不提供修改中主动停止入口。
-实际失败或协调界面失效时停止后续，不能强制打断COM调用或撤销前序改变。
-独立预演不保留执行资格；执行入口重新准备并确认。
-从Markdown更新只改变本页面内置说明，不改变执行能力。
 """
+内置修改包协议规范文档。
+
+说明：
+- 本文件由开发模式下的“从 Markdown 更新”功能自动生成；
+- 本文件是运行时唯一读取源；
+- 程序封装为 exe 后仍可稳定读取；
+- 请不要手工编辑本文件，请维护 Markdown 源文档后重新同步。
+"""
+
+PATCH_PROTOCOL_DOC_SOURCE_PATH = 'E:\\AppProject\\Zipatch\\docs\\Zipatch_Excel_V1_修改包协议规范.md'
+PATCH_PROTOCOL_DOC_SOURCE_SHA256 = '1297df495eb791d6bafeb0d7d0cdc9a8a52f95229b0ea34417860a9fceeced39'
+PATCH_PROTOCOL_DOC_UPDATED_AT = '2026-12-14 12:11:51'
+
+PATCH_PROTOCOL_DOC_TEXT = '# Zipatch_Excel_V1_修改包协议规范\n\n**执行声明：**AI 在生成 Excel 信息修改包时，必须严格遵守本文规定的包结构、操作范围、定位方式、组合限制及安全边界。不得以普通任务授权、实现便利或其他项目文件替代、绕过本文档的约束。\n\n**维护声明：**本文描述 ZIPATCH_EXCEL_V1 的现有契约，是适用于所有Excel相关项目的通用核心交付协议。未经人类针对本文档修改的明确指令授权，AI 不得擅自更改任何内容。确有修改必要时，AI 可提出建议及理由，但必须获得明确授权后方可实施；一般任务授权不得视为修改本文档的授权。\n\n协议名固定为：`ZIPATCH_EXCEL_V1`。\n\n本文供 AI 生成可交给 Excel 信息修改执行器的完整修改包。它不是 ZIPATCH_V3 源码文件修改包，不是 Excel 阅读报告，也不是可直接运行的 VBA 脚本。\n\n---\n\n## 1. 适用范围与核心区别\n\n### 1.1 修改目标\n\n一个修改包只针对一个当前已打开的工作簿。\n\n目标通过包内 `WORKBOOK` 的完整绝对路径指定；组件通过修改前的 VBComponent 名称定位，并声明其实际类型。\n\n本协议支持：\n\n- 新增标准模块、类模块或 UserForm；\n- 替换组件完整代码；\n- 精确替换组件代码中的旧文本；\n- 替换两个代码锚点覆盖的完整区间；\n- 重命名组件；\n- 删除标准模块、类模块或 UserForm；\n- 重命名普通工作表的标签；\n- 设置允许范围内的 UserForm 属性。\n\n### 1.2 不支持的能力\n\n不得在修改包中要求或编码为操作字段：\n\n- 文件、目录的创建、移动、复制或删除；\n- 工作表的新增或删除；\n- 单元格、公式、样式或其他表格数据修改；\n- 引用的增删；\n- UserForm 控件树、二进制设计资源或任意 COM 操作；\n- 密码破解、解除保护或修改信任设置；\n- 运行宏、运行窗体、主动编译或主动刷新；\n- 自动保存、自动关闭或自动重开普通修改的原工作簿；\n- 普通修改失败后的自动回滚或自动整本恢复。\n\n需要上述能力时，不得通过自创 OP、属性或字段绕过限制。\n\n### 1.3 与源码文件修改包的区别\n\n本协议不使用 `PATH`、`NEW_PATH`、`CONTENT`、`if_exists` 或文件、目录操作。\n\n`WORKBOOK` 是工作簿完整绝对路径，不是相对项目根目录的路径。\n\n`COMPONENT` 是修改前的组件名称，不是文件路径，也不一定是工作表标签。\n\n`CODE` 是组件代码正文，不是完整工作簿内容，也不包含 UserForm 的全部设计资源。\n\n不得将 ZIPATCH_V3 的格式或文件操作语义直接套用到本协议。\n\n---\n\n## 2. 安全流程与执行条件\n\n### 2.1 普通修改流程\n\n完整解析 → 完整预演 → 用户确认 → SaveCopyAs 同目录副本 → 内存修改 → 回读核验。\n\n整包任一预演失败，不执行已经通过的子集。\n\n独立预演不保留执行资格。执行入口必须重新准备并确认，不能把早先预演成功当作当前状态仍然有效的证明。\n\n### 2.2 执行前提\n\n目标工作簿必须：\n\n1. 已经在 Excel 中打开；\n2. 具有完整保存路径；\n3. 在当前连接范围内唯一命中；\n4. 可写；\n5. 无 VBA 签名；\n6. VBA 工程处于设计状态；\n7. 满足实际目标对象所需的原生访问条件。\n\n程序不修改信任设置，不解除保护。对象访问被拒绝时应停止，不得生成“先解除保护再继续”的隐含流程。\n\n工作期间应停止其他自动化、刷新及共同编辑。`Interactive` 设置不是事务锁，不保证排除所有并发改变。\n\n### 2.3 修改前副本\n\n副本由执行器管理，修改包不声明备份路径。\n\n副本位于原工作簿同目录，命名为：\n\n`原名_YYYYMMDDHHMMSS.原扩展名`\n\n同秒命名冲突时停止，不覆盖已有副本。\n\n副本非空或 SaveCopyAs 接口返回成功，不等于副本内容已经完成独立验收。\n\n### 2.4 成功与失败的实际含义\n\n普通修改在工作簿内存中执行，不由程序自动保存原工作簿。\n\n修改成功后，用户自行决定是否保存。\n\n实际失败时停止后续操作；前序改变及当前操作的部分改变可能保留。不自动回滚，不自动重试，不重新执行整包。\n\n`DeleteLines` 与 `InsertLines` 不是原子事务。不能把“失败”解释为“原代码完全未改变”。\n\n接口接通、预演成功或回读成功，不等于所有 Office 环境均已实测，也不等于代码已经编译或业务逻辑已经验证。\n\n---\n\n## 3. 交付载体与基本结构\n\n### 3.1 Markdown 交付要求\n\nAI 应把完整修改包放在一个 Markdown `text` 代码块中，便于一次复制。\n\n外层围栏默认至少使用四个反引号；如果载荷正文包含同等或更长的连续反引号，外层围栏必须继续加长。\n\n外层 Markdown 围栏不属于载荷，不得粘贴进执行器。\n\n回复可在代码块外说明修改范围、风险和验证方法，但这些说明不得进入包头与包尾之间。\n\n### 3.2 基本结构\n\n````text\n<<ZIPATCH_EXCEL_V1 boundary="ZIPATCH_BOUNDARY_EXAMPLE_20261213195900_A1B2C3D4">>\n---WORKBOOK\nE:\\测试\\业务副本.xlsm\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_A1B2C3D4\n---OP replace_code id="op001" kind="standard"\n---COMPONENT\nModule1\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_A1B2C3D4\n---CODE\nOption Explicit\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_A1B2C3D4\n---END_OP\n<</ZIPATCH_EXCEL_V1>>\n````\n\n### 3.3 结构要求\n\n1. 首个非空行必须是包头，最后非空行必须是包尾。\n2. 包头和包尾各自独占一行。\n3. 包内首先声明一个 `WORKBOOK` 块，随后声明 OP。\n4. 一个包只声明一个工作簿，不在 OP 内重复声明 `WORKBOOK`。\n5. 每个 OP 以 `---OP ...` 开始，以 `---END_OP` 结束。\n6. 每个 OP 都声明唯一 `id` 和规定的 `kind`。\n7. 每个 OP 只使用当前操作定义允许的头参数和原文块。\n8. 所有原文块使用包头声明的同一个 boundary 结束。\n9. 包内不得插入 Markdown 围栏、说明段落、阅读报告或省略占位内容。\n10. 包头前、包尾后不得在载荷中放置其他非空内容。\n\n包头固定形式：\n\n`<<ZIPATCH_EXCEL_V1 boundary="ZIPATCH_BOUNDARY_...">>`\n\n包尾固定为：\n\n`<</ZIPATCH_EXCEL_V1>>`\n\n---\n\n## 4. boundary 与 OP 标识\n\n### 4.1 boundary\n\nboundary 是所有原文块共用的结束标记，不是正文转义机制。\n\n要求：\n\n1. 以 `ZIPATCH_BOUNDARY_` 开头；\n2. 总长度至少 32 个字符；\n3. 仅包含 ASCII 字母、数字、下划线、短横线和点；\n4. AI 生成时包含 14 位创建时间码 `YYYYMMDDHHMMSS`；\n5. 全包统一；\n6. 不得在任一原文块正文中作为独立一行出现；\n7. 每次结束原文块时必须独占一行；\n8. 不得为了处理正文中的引号或反斜杠而改变正文。\n\n创建时间码是生成要求，不用作工作簿版本标识，也不证明原文新鲜程度。\n\n合法示例：\n\n`ZIPATCH_BOUNDARY_TASK_20261213195900_M7R4K9Q2`\n\n### 4.2 OP id\n\n每个 OP 必须声明非空、全包唯一的 `id`。\n\nid 仅使用 ASCII 字母、数字、下划线和短横线。\n\n推荐使用递增编号，可附语义后缀：\n\n- `op001_add_helper`\n- `op002_fix_validation`\n- `op003_set_form_caption`\n\nid 用于报告定位，不是执行依赖、变量或目标对象名称。\n\n---\n\n## 5. 工作簿、组件与工作表定位\n\n### 5.1 WORKBOOK\n\n`WORKBOOK` 必须填写目标已打开工作簿的真实完整绝对路径。\n\n正确示例：\n\n````text\n---WORKBOOK\nE:\\测试\\业务副本.xlsm\n本包boundary\n````\n\n要求：\n\n- 不加外层引号；\n- 不进行字符串转义；\n- 不使用相对路径、环境变量或通配符；\n- 不用文件名替代完整路径；\n- 不把阅读导出 TXT 的路径写成工作簿路径；\n- 不猜测目标路径，也不默认当前活动工作簿就是目标。\n\n`WORKBOOK` 指定目标，不授权执行器打开尚未打开的文件。\n\n### 5.2 COMPONENT\n\n`COMPONENT` 始终填写修改前的 VBComponent 名称。\n\n要求：\n\n- 从最新真实导出或当前对象信息取得；\n- 不使用文件扩展名；\n- 不使用组件导出文件路径；\n- 不使用改名后的名称继续定位同包后续操作；\n- 不根据代码内容猜测组件名称或类型。\n\n### 5.3 工作表与工作簿文档模块\n\n工作表组件使用 CodeName 定位，不使用工作表标签。\n\n例如：\n\n- CodeName：`SheetOrders`\n- 标签：`订单明细`\n\n此时 `COMPONENT` 应写 `SheetOrders`。\n\n工作簿文档模块也使用真实组件名，不假定一定叫 `ThisWorkbook`。\n\n`rename_sheet` 修改的是工作表标签，不是 CodeName。\n\n### 5.4 kind\n\nOP 头使用下列文本枚举：\n\n| kind | 原生类型值 | 对象 |\n| --- | --- | --- |\n| `standard` | 1 | 标准模块 |\n| `class` | 2 | 类模块 |\n| `userform` | 3 | UserForm |\n| `document` | 100 | 工作表或工作簿等宿主文档模块 |\n\n例如：`kind="standard"`。\n\n不得把显示名、数字字符串或自行定义的类型写成 kind。\n\n---\n\n## 6. OP 总览与允许字段\n\n| OP | 头参数 | 必需原文块 | 可选原文块 |\n| --- | --- | --- | --- |\n| `add_component` | `id`、`kind` | `COMPONENT`、`CODE` | 仅 userform 可带 `PROPERTIES` |\n| `replace_code` | `id`、`kind` | `COMPONENT`、`CODE` | 无 |\n| `replace_exact` | `id`、`kind`、`count` | `COMPONENT`、`OLD`、`NEW` | 无 |\n| `replace_between` | `id`、`kind` | `COMPONENT`、`START_MARKER`、`END_MARKER`、`CODE` | 无 |\n| `rename_component` | `id`、`kind` | `COMPONENT`、`NEW_NAME` | 无 |\n| `delete_component` | `id`、`kind` | `COMPONENT` | 无 |\n| `rename_sheet` | `id`、`kind` | `COMPONENT`、`NEW_NAME` | 无 |\n| `set_form_properties` | `id`、`kind` | `COMPONENT`、`PROPERTIES` | 无 |\n\n要求：\n\n1. 必需字段不得缺失。\n2. 不重复声明同名头参数或同名原文块。\n3. 不使用未知参数、未知原文块或其他 OP 的字段。\n4. 组件名称、代码、锚点、属性及新名称写入原文块，不写进 OP 头。\n5. 除表中明确列出的参数外，不添加执行顺序、重试、覆盖、解保护或恢复参数。\n\n---\n\n## 7. 通用原文块与换行规则\n\n### 7.1 原文处理\n\n原文块不采用 JSON 字符串或 Python 字符串转义。\n\n代码中的引号、反斜杠、空格、缩进和源码符号按原文写入。\n\n`PROPERTIES` 的内容本身是 JSON，因此其内部遵守 JSON 语法；这不代表其他原文块也使用 JSON 转义。\n\n每个原文块最后一行到 boundary 之间的换行是分隔符，不应误当作额外代码内容。\n\n### 7.2 空值\n\n- `CODE` 允许为空；\n- `NEW` 允许为空；\n- `OLD` 不允许为空；\n- `START_MARKER`、`END_MARKER` 不允许为空；\n- `WORKBOOK`、`COMPONENT`、`NEW_NAME` 不允许为空；\n- `PROPERTIES` 必须是非空严格 JSON 对象。\n\n空 CODE 可以表示清空组件代码，但不表示删除组件、工作表、工作簿或窗体设计。\n\n空 NEW 表示删除 OLD 命中的代码文本，但不表示删除组件。\n\n### 7.3 尾换行与写入\n\n写入代码转为 CRLF。\n\n一个尾换行作为结束符处理，额外尾空行保留。\n\n需要源码真实尾换行时，应在正文与 boundary 之间保留对应空行。\n\n不得把本协议当作任意二进制或任意文件字节保真写入机制。AI 不应依赖换行表示差异制造定位条件，也不得擅自删除原文缩进、空格或正文字符。\n\n### 7.4 示例记号\n\n后文操作片段中的 `本包boundary` 是说明记号，不是合法实际边界。\n\n实际生成必须替换为包头声明的完整 boundary。\n\n完整示例的路径、组件和代码也只代表明确假设的样本，不能直接代替用户真实基线。\n\n---\n\n## 8. 各 OP 定义\n\n### 8.1 add_component\n\n新增组件，并提供最终初始代码；新增 UserForm 可同时提供允许的属性。\n\n````text\n---OP add_component id="op001_add_helper" kind="standard"\n---COMPONENT\nReportHelper\n本包boundary\n---CODE\nOption Explicit\n\nPublic Function HasText(ByVal value As String) As Boolean\n    HasText = (Len(Trim$(value)) > 0)\nEnd Function\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 只允许 `standard`、`class`、`userform`。\n2. 不允许新增 `document`。\n3. 新名称必须满足组件命名规则，并被原生宿主接受。\n4. 不支持覆盖已有同名组件。\n5. 新增不能与同组件其他 OP 混用。\n6. 新增应直接携带最终初始状态，不能先新增再用后续 OP 改名、改代码或设置属性。\n7. 新增 UserForm 不等于导入完整窗体设计；本协议不提供控件树或二进制设计资源载荷。\n\n### 8.2 replace_code\n\n替换已有组件的完整代码。\n\n````text\n---OP replace_code id="op002_replace_module" kind="standard"\n---COMPONENT\nReportHelper\n本包boundary\n---CODE\nOption Explicit\n\nPublic Function HasText(ByVal value As String) As Boolean\n    HasText = (Len(value) > 0)\nEnd Function\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 目标组件必须存在且类型匹配。\n2. CODE 是最终完整组件代码，不是增量片段。\n3. 应保留仍然需要的声明、过程及注释，不用省略号代替未修改部分。\n4. CODE 允许为空，表示清空代码。\n5. 同组件不能重复全文替换。\n6. 同组件全文替换不能与局部替换混用。\n7. 清空 UserForm 或 document 的代码不会删除其设计或宿主对象。\n\n### 8.3 replace_exact\n\n按原代码中的精确旧文本进行替换。\n\n````text\n---OP replace_exact id="op003_fix_condition" kind="standard" count="1"\n---COMPONENT\nReportHelper\n本包boundary\n---OLD\n    HasText = (Len(value) > 0)\n本包boundary\n---NEW\n    HasText = (Len(Trim$(value)) > 0)\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 目标组件必须存在且类型匹配。\n2. `count` 必填，使用规范正整数，例如 `"1"`、`"2"`。\n3. 不使用零、负数、小数、指数、前导加号或前导零。\n4. OLD 非空，必须来自真实原代码。\n5. 实际非重叠命中数必须恰好等于 count。\n6. count 大于 1 时，各处非重叠命中均使用同一 NEW 替换。\n7. NEW 允许为空。\n8. 同组件多个局部替换均基于同一份修改前代码定位。\n9. 与同组件其他局部替换的旧文本实际位置区间不得重叠。\n\n不要用很短的公共词作为 OLD 后通过猜测 count 扩大修改范围。应提供足够上下文，确认所有命中都属于授权修改。\n\n### 8.4 replace_between\n\n替换从开始锚点到结束锚点的完整区间，包含两个锚点。\n\n````text\n---OP replace_between id="op004_replace_function" kind="standard"\n---COMPONENT\nReportHelper\n本包boundary\n---START_MARKER\nPublic Function HasText(ByVal value As String) As Boolean\n本包boundary\n---END_MARKER\nEnd Function\n本包boundary\n---CODE\nPublic Function HasText(ByVal value As String) As Boolean\n    HasText = (Len(Trim$(value)) > 0)\nEnd Function\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 目标组件必须存在且类型匹配。\n2. 两个锚点非空，按真实代码原文填写。\n3. 开始锚点在组件原代码全文中必须恰好一处。\n4. 结束锚点从开始锚点完整结束后搜索，在该有效范围内必须恰好一处。\n5. 不要求结束锚点全文唯一，但不能在有效后置范围中存在多个候选。\n6. 不自动选择第一处、最近一处或最远一处终点。\n7. 替换区间包含开始和结束锚点。\n8. 希望保留的锚点必须写回 CODE。\n9. CODE 是完整新区间，允许为空。\n10. 与同组件其他局部替换的旧区间不得重叠。\n\n示例中的 `End Function` 只有在有效后置范围中唯一时才可使用。真实模块包含多个后续函数时，应改用唯一多行上下文或其他稳定终点。\n\n### 8.5 rename_component\n\n修改已有 VBComponent 的名称。\n\n````text\n---OP rename_component id="op005_rename_component" kind="standard"\n---COMPONENT\nReportHelper\n本包boundary\n---NEW_NAME\nReportUtilities\n本包boundary\n---END_OP\n````\n\n组件名称要求：\n\n1. 以字母开头；\n2. 最多 31 个字符；\n3. 仅使用字母、数字和下划线；\n4. 还必须被原生宿主接受；\n5. 不得与其他组件名称产生冲突。\n\n规则：\n\n- COMPONENT 写修改前名称。\n- 不自动重构代码引用、宏绑定或外部引用。\n- 不支持名称交换或依赖前序改名释放名称。\n- 不使用改名后的名称定位同包其他 OP。\n- 可在组合规则允许时与代码及窗体属性修改配合。\n- 如果改名联动改变了原代码，应停止，不用旧预演代码覆盖最新宿主结果。\n\n### 8.6 delete_component\n\n删除已有标准模块、类模块或 UserForm。\n\n````text\n---OP delete_component id="op006_delete_unused" kind="standard"\n---COMPONENT\nUnusedHelper\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 只允许 `standard`、`class`、`userform`。\n2. 不允许删除 `document`。\n3. 目标必须存在且类型匹配。\n4. 删除 UserForm 包括整个设计和控件，不只是代码。\n5. 删除不能与同组件其他 OP 混用。\n6. 不支持先删除再新增同名组件。\n7. 仅在用户明确要求删除时使用，不把清空代码自动升级为删除组件。\n8. 删除不会自动修复其他代码、宏绑定或外部引用。\n\n### 8.7 rename_sheet\n\n修改普通工作表的标签。\n\n````text\n---OP rename_sheet id="op007_rename_sheet" kind="document"\n---COMPONENT\nSheetOrders\n本包boundary\n---NEW_NAME\n订单明细\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 只允许 `kind="document"`。\n2. COMPONENT 必须对应普通工作表，不能指向工作簿模块。\n3. COMPONENT 使用修改前的 CodeName，不使用旧标签。\n4. NEW_NAME 是新标签，不是新 CodeName。\n5. 标签最多 31 个字符。\n6. 不包含 `[]:*?/\\` 或控制字符。\n7. 不以单引号开头或结尾。\n8. 新标签还须通过原生宿主接受与冲突检查。\n9. 工作表标签改名必须独立成包，包内只包含 rename_sheet。\n10. 不与代码、组件改名、组件增删或窗体属性操作混用。\n\n标签改名可能触发宿主联动。独立成包是为了避免旧代码成果覆盖联动后的状态，不代表程序保证自动修正所有引用。\n\n### 8.8 set_form_properties\n\n设置已有 UserForm 的允许属性。\n\n````text\n---OP set_form_properties id="op008_set_form_properties" kind="userform"\n---COMPONENT\nEntryForm\n本包boundary\n---PROPERTIES\n{"Caption":"录入窗口","Width":480,"Height":320,"Enabled":true,"StartUpPosition":1}\n本包boundary\n---END_OP\n````\n\n规则：\n\n1. 只允许 `kind="userform"`。\n2. 目标必须是实际 UserForm。\n3. PROPERTIES 必须是非空严格 JSON 对象。\n4. 不允许重复 JSON 字段。\n5. 不允许注释、尾逗号、NaN、Infinity 或未知属性。\n6. 同窗体每个属性在一包中只能设置一次。\n7. 不开放任意动态属性调用。\n8. 可以与允许的组件改名和代码修改组合。\n9. 如果属性设置联动改变了原代码，应停止，不用旧代码覆盖。\n\n---\n\n## 9. UserForm 属性契约\n\n允许属性如下：\n\n| 属性 | 类型与限制 |\n| --- | --- |\n| `Caption` | 字符串 |\n| `Tag` | 字符串 |\n| `Enabled` | 布尔值 |\n| `ShowModal` | 布尔值 |\n| `StartUpPosition` | 整数 0、1、2、3 |\n| `Left` | 有限数字，单位为点 |\n| `Top` | 有限数字，单位为点 |\n| `Width` | 有限数字，单位为点，必须大于 0 |\n| `Height` | 有限数字，单位为点，必须大于 0 |\n\n要求：\n\n- 字符串、布尔值与数字使用真实 JSON 类型，不互相替代。\n- `"true"` 不是布尔值 true。\n- `"480"` 不是数字 480。\n- true、false 不得冒充整数或尺寸。\n- 未知字段导致整包拒绝，不静默忽略。\n- 位置按原生窗体坐标含义解释，不推测运行时屏幕布局。\n- 不运行窗体来验证外观。\n- 尺寸回读允许不超过半点的原生舍入。\n- 其他属性按原类型和值核验。\n\n设置这些属性不等于修改完整窗体设计，也不等于验证最终交互体验。\n\n---\n\n## 10. 全局组合、冲突与执行顺序\n\n### 10.1 基线规则\n\n同组件局部替换全部基于同一份修改前代码独立定位，然后一次组合最终全文。\n\n后续 OP 不得依赖前序 OP 产生的代码、名称或其他中间结果。\n\nOP 的书写顺序不应被解释为任意 COM 调用顺序，也不能绕过共同组件的组合规则。\n\n### 10.2 代码互斥\n\n同组件：\n\n- 只能有一次全文替换；\n- 全文替换不能与局部替换混用；\n- 多个局部替换的旧区间不得重叠；\n- 相邻区间不得共享锚点占用的实际字符位置；\n- 比较的是实际旧位置，不是 OLD 或锚点字符串是否不同。\n\n连续或相互影响的修改区域应合并为更大的一次替换，或者在已取得完整代码时使用 replace_code。\n\n### 10.3 新增与删除\n\n新增或删除不能与同组件其他 OP 混用。\n\n禁止：\n\n- 新增后继续局部修改；\n- 新增后继续改名；\n- 新增后另用 OP 设置窗体属性；\n- 删除后重新使用同名；\n- 删除同一组件后继续修改其代码。\n\n新增直接提供最终初始状态；新增 UserForm 的允许属性放在该 add_component 的 PROPERTIES 中。\n\n### 10.4 名称与属性\n\n不支持：\n\n- 两组件名称交换；\n- 先删再复用同名；\n- 依赖前序改名释放名称；\n- 按本包改名后的名称继续定位；\n- 同窗体同一属性重复设置。\n\n代码可以与组件改名、窗体属性组合。\n\n组合时先修改名称和属性，再写代码；如果名称或属性动作联动改变了原代码，应停止，并依据最新导出生成新包。\n\n### 10.5 工作表标签改名\n\n只要包中包含 rename_sheet，该包就只能包含 rename_sheet。\n\n不要因为标签改名与某段代码“看似无关”，就把它们混在一起。\n\n### 10.6 回读单元\n\n每个实际修改代码的组件执行一次最终全文回读。\n\n不逐 OP 发布中间代码，也不把局部替换各自成功等同于最终组件已经通过核验。\n\n---\n\n## 11. AI 生成前的资料与定位要求\n\n### 11.1 必要资料\n\n生成实际包前，应取得：\n\n- 目标已打开工作簿的真实完整路径；\n- 目标组件修改前名称及实际 kind；\n- 局部替换所需的真实原代码；\n- 全文替换所需保留的完整组件代码；\n- 改名目标、窗体属性或删除范围的明确需求；\n- 判断名称冲突和组合安全所需的相关对象信息。\n\n资料不足时，应向用户索取缺失内容，不猜路径、组件、类型或锚点。\n\n### 11.2 原代码新鲜度\n\n以最新导出或当前确认的代码为基线。\n\n如果用户或 Excel 宿主已改变代码、名称或属性，应重新取得基线。\n\n阅读导出成功不等于导出了所有对象和全部信息。缺项、访问失败或未选择的组件，不能当作“对象不存在”或“代码为空”。\n\n### 11.3 锚点质量\n\n- 优先使用唯一过程声明、稳定结构和多行上下文。\n- 不用空行、单独 `---`、常见短句或未经确认的 `End Sub`、`End Function` 作为定位依据。\n- OLD 必须来自真实原文，不靠语义近似。\n- 起点全文唯一，终点在起点完整结束后的范围唯一。\n- 不擅自修剪原文空格或缩进。\n- 定位不安全时扩大上下文，改用更大的替换，或索取完整代码。\n\n使用 replace_code 也必须有足够资料保留未授权删除的内容，不能用全文替换掩盖资料不足。\n\n---\n\n## 12. 确认、取消与失败报告\n\n### 12.1 确认与取消\n\n执行前可以拒绝确认。\n\n普通修改不提供修改中主动停止入口。不要承诺已经开始的 COM 调用可被立即打断。\n\n连接或准备阶段的主动取消应显示为取消，不解释为程序崩溃。但取消不证明资源归还已经成功，也不自动撤销此前实际改变。\n\n实际失败或协调界面失效时停止后续，不强制打断 COM 调用，不撤销前序改变。\n\n### 12.2 失败定位\n\n预演显示共同组件、属性目标和名称目标。\n\n与 OP 有关的失败通过 id 定位；涉及组合冲突时应明确关联的 OP。\n\n报告应尽可能包括：\n\n- 工作簿路径；\n- OP id 和类型；\n- 修改前组件名称及 kind；\n- 失败阶段；\n- 失败原因；\n- 已经发生的实际改变；\n- 后续是否停止；\n- 副本及资源归还状态。\n\n工作簿级、备份级或连接级失败可能不属于单一 OP，不应伪造一个 OP id。\n\n### 12.3 不夸大结果\n\n必须区分：\n\n- 预演通过与实际执行成功；\n- 实际修改成功与程序保存成功；\n- 代码回读一致与代码编译、业务验证；\n- 副本生成与副本独立验收；\n- 用户取消与真实清理失败；\n- 修改停止与完全没有发生改变。\n\n结果保存失败不重新执行 Excel 操作。\n\n普通修改失败不会隐式启动整本恢复。\n\n---\n\n## 13. 独立整本恢复备份\n\n本节说明页面“恢复备份”的独立流程，不定义包内 OP。不得向 ZIPATCH_EXCEL_V1 添加 restore、rollback 或其他恢复字段。\n\n### 13.1 目标与来源\n\n扫描已打开工作簿，选择目标，再从目标所在文件夹选择来源。\n\n选择来源后，选择：\n\n- 磁盘版本；\n- 内存版本；\n- 取消。\n\n没有自动认证备份归属。最终确认必须人工核对目标和来源。\n\n### 13.2 磁盘版本\n\n使用来源最近保存的文件内容，不包含未保存修改。\n\n不要求来源工作簿关闭。\n\n### 13.3 内存版本\n\n使用已打开来源的当前最新内容，通过 SaveCopyAs 取得独立临时材料。\n\n不保存来源原文件。\n\n正在输入的单元格须先确认输入，再准备内存版本。\n\n材料取得后固定版本，不因来源随后编辑而替换材料。\n\n### 13.4 准备阶段\n\n准备失败可重试、返回版本选择或取消，保持当前目标和来源。\n\n准备重试不授权重试正式目标关闭、替换及重开。\n\n### 13.5 正式恢复\n\n一次确认后，保存：\n\n`原名_恢复前_YYYYMMDDHHMMSS.原扩展名`\n\n正式流程：\n\n准备来源的独立替换成果 → 关闭目标不保存 → 确认已关闭 → 替换原路径 → 不更新链接、禁用 VBA 宏和事件重开 → 恢复临时设置。\n\n来源备份与恢复前副本都保留。\n\n正式目标保护、关闭、替换及重开只执行一次；失败不整段重试，不自动换来源，不自动回滚。\n\n### 13.6 条件与风险\n\n- 目标只有一个窗口；\n- 来源与目标扩展名一致；\n- 来源和目标满足独立普通文件要求；\n- 不支持共享硬链接、特殊密码流程或 Excel 4.0 宏样本；\n- VBA 宏安全设置不禁用 Excel 4.0 宏；\n- 不保证重开绝无提示、计算或连接行为。\n\n失败分别报告关闭、替换和重开状态。\n\n替换成功而重开失败时，磁盘已经改变，不能报告为“原文件未修改”。\n\n---\n\n## 14. AI 输出前自检\n\n输出实际包前，逐项检查：\n\n| 检查项 | 要求 |\n| --- | --- |\n| 协议选择 | 使用 ZIPATCH_EXCEL_V1，不混入 ZIPATCH_V3 |\n| 输出载体 | 完整包放在一个 text 代码块，围栏长度足够 |\n| 包头与包尾 | 完整、独占一行，载荷内无包外说明 |\n| 工作簿数量 | 一个 WORKBOOK、一个当前已打开工作簿 |\n| 工作簿路径 | 真实完整绝对路径，不加外层引号，不用导出 TXT 路径 |\n| boundary | 合法、统一、至少 32 字符，AI 生成时含 14 位时间码 |\n| boundary 冲突 | 任一正文中都不作为独立一行出现 |\n| OP 边界 | 每个 OP 有开始和 END_OP |\n| OP id | 非空、唯一、字符合法 |\n| OP 头 | 只有当前 OP 允许的参数 |\n| kind | 使用真实类型对应的文本枚举 |\n| 原文块 | 必需块齐全，不重复、不添加未知块 |\n| COMPONENT | 修改前真实组件名，不是路径或改名后名称 |\n| document 定位 | 工作表使用 CodeName，工作簿模块使用真实名称 |\n| 空值 | 仅允许的 CODE、NEW 使用空正文 |\n| 代码完整性 | 无省略、占位或无意删除的未修改部分 |\n| 原文真实性 | OLD、锚点和需保留代码来自真实基线 |\n| count | 规范正整数，非重叠命中数准确 |\n| 锚点 | 起点全文唯一，后置终点唯一 |\n| 区间含义 | replace_between 的新区间显式写回需保留锚点 |\n| 内容互斥 | 同组件局部替换旧位置不重叠 |\n| 全文替换 | 不重复，不与局部替换混用 |\n| 新增与删除 | 不与同组件其他 OP 混用，不新增或删除 document |\n| 名称目标 | 合法、无冲突，不依赖名称交换或释放 |\n| 组合定位 | 不依赖前序 OP 的中间代码或新名称 |\n| 窗体属性 | 严格非空 JSON、白名单字段、正确原生类型 |\n| 属性重复 | 同窗体每个属性只设置一次 |\n| 工作表标签 | rename_sheet 单独成包，只对应普通工作表 |\n| 操作权限 | 不含解保护、宏运行、任意 COM 或未开放能力 |\n| 删除授权 | 仅在明确要求时删除组件 |\n| 备份 | 不在包内指定备份路径，不承诺自动回滚 |\n| 结果说明 | 区分内存修改、保存、编译和业务验证 |\n| 实测状态 | 不把静态检查或示例当成真实环境验证 |\n\n不能确认关键项时，不输出“可直接执行”的猜测包。\n\n---\n\n## 15. 完整修改包示例\n\n### 15.1 假设基线\n\n以下示例仅适用于这些明确假设：\n\n- `E:\\测试\\业务副本.xlsm` 已打开并满足执行条件；\n- 标准模块 `ValidationModule` 已存在；\n- 其中 OLD 原文非重叠命中恰好一次；\n- `TextHelper` 不存在，名称无冲突；\n- `EntryForm` 是已存在且可访问的 UserForm；\n- Caption 只在本包设置一次；\n- 不涉及工作表标签改名。\n\n这些假设不是对用户文件的事实判断。实际包必须使用真实资料重新生成。\n\n### 15.2 示例载荷\n\n````text\n<<ZIPATCH_EXCEL_V1 boundary="ZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2">>\n---WORKBOOK\nE:\\测试\\业务副本.xlsm\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---OP add_component id="op001_add_text_helper" kind="standard"\n---COMPONENT\nTextHelper\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---CODE\nOption Explicit\n\nPublic Function HasText(ByVal value As String) As Boolean\n    HasText = (Len(Trim$(value)) > 0)\nEnd Function\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---END_OP\n---OP replace_exact id="op002_fix_empty_check" kind="standard" count="1"\n---COMPONENT\nValidationModule\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---OLD\n    IsValid = (Len(value) > 0)\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---NEW\n    IsValid = (Len(Trim$(value)) > 0)\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---END_OP\n---OP set_form_properties id="op003_update_form_caption" kind="userform"\n---COMPONENT\nEntryForm\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---PROPERTIES\n{"Caption":"录入窗口"}\nZIPATCH_BOUNDARY_EXAMPLE_20261213195900_M7R4K9Q2\n---END_OP\n<</ZIPATCH_EXCEL_V1>>\n````\n\n### 15.3 工作表标签改名独立示例\n\n假设 `SheetOrders` 是普通工作表的真实 CodeName，且新标签合法、无冲突：\n\n````text\n<<ZIPATCH_EXCEL_V1 boundary="ZIPATCH_BOUNDARY_SHEET_20261213195900_R8M4Q7K2">>\n---WORKBOOK\nE:\\测试\\业务副本.xlsm\nZIPATCH_BOUNDARY_SHEET_20261213195900_R8M4Q7K2\n---OP rename_sheet id="op001_rename_orders_sheet" kind="document"\n---COMPONENT\nSheetOrders\nZIPATCH_BOUNDARY_SHEET_20261213195900_R8M4Q7K2\n---NEW_NAME\n订单明细\nZIPATCH_BOUNDARY_SHEET_20261213195900_R8M4Q7K2\n---END_OP\n<</ZIPATCH_EXCEL_V1>>\n````\n\n---\n\n## 16. 典型错误与修正方向\n\n| 错误做法 | 正确方向 |\n| --- | --- |\n| 使用 PATH 指定模块 | 使用 COMPONENT 指定修改前组件名 |\n| 将工作簿路径写成相对路径 | 使用已打开工作簿的真实完整绝对路径 |\n| 用工作表标签定位 document | 使用真实 CodeName |\n| 假定工作簿模块叫 ThisWorkbook | 读取真实组件名称 |\n| 用 CONTENT 承载组件代码 | 使用当前 OP 定义的 CODE 或 NEW |\n| 新增组件添加 if_exists | 不使用该参数，预先确认名称不存在 |\n| 新增 UserForm 后再设置属性 | 在 add_component 中携带允许的 PROPERTIES |\n| 全文替换只写修改的函数 | 提供最终完整组件代码，或改用安全局部替换 |\n| 用常见 End Sub 猜测替换终点 | 使用满足后置唯一条件的真实锚点 |\n| 按前序替换结果定位后续 OP | 全部基于同一修改前代码独立定位 |\n| 将代码清空等同删除 UserForm | 清空仅改变代码；删除须明确使用 delete_component |\n| 工作表标签改名与代码修改混包 | 单独生成仅包含 rename_sheet 的包 |\n| 改名后假定所有引用已修正 | 明确核对引用，不承诺自动重构 |\n| 属性使用字符串数字或布尔字符串 | 使用真实 JSON 数字和布尔值 |\n| 修改失败后立即重放整包 | 先核对实际改变，重新取得基线 |\n| 将副本生成成功称为已独立验收 | 如实区分生成与独立验收 |\n| 将回读一致称为已编译、已保存 | 分别说明实际完成的验证和保存状态 |\n\n---\n\n## 17. 协议维护与交付验收\n\n本文是协议说明，不赋予执行器新能力。\n\n从 Markdown 更新，只改变协议页面的说明，不改变解析、预演或执行能力。\n\n维护 Markdown 与源码内置正文时，应保持内容一致；不得一份宣称支持新功能，另一份仍描述旧契约。\n\n协议修订验收应检查：\n\n1. 操作和字段与现有实现一致；\n2. 示例符合真实类型及组合限制；\n3. 不把生成建议冒充解析器已经实施的校验；\n4. 不把接口能力冒充 Office 实测结果；\n5. 普通修改与独立恢复边界明确；\n6. 文档中没有占位业务代码被误当作实际交付；\n7. 页面能显示完整正文；\n8. 需要更新 EXE 内置正文时，确已更新源码并重新构建。\n\n最终目标是：AI 能根据真实资料生成完整、明确、可定位的 Excel 修改包，而不是生成看似详细、实际依赖猜测或未实现能力的指令。\n'
