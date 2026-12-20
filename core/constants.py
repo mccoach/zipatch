@@ -92,7 +92,9 @@ DEFAULT_EXCLUDE_FILES = [
 
 CODE_HEADER_LINE = "---以下是源代码---"
 CODE_FOOTER_LINE = "---源代码结束---"
-FILE_SECTION_START_TEMPLATE = "---第{index}个文件---"
+FILE_SECTION_PREFIX = "---第"
+FILE_SECTION_SUFFIX = "个文件---"
+FILE_SECTION_MIN_DIGITS = 1
 
 
 SKIPPED_LOG_FILENAME = "_RESTORE_SKIPPED_FILES_.log"
@@ -256,6 +258,9 @@ DEFAULT_CONFIG = {
         "ending_text": ENDING_TEXT,
         "code_header_line": CODE_HEADER_LINE,
         "code_footer_line": CODE_FOOTER_LINE,
+        "section_prefix": FILE_SECTION_PREFIX,
+        "section_suffix": FILE_SECTION_SUFFIX,
+        "section_min_digits": FILE_SECTION_MIN_DIGITS,
         "open_after_done": True,
         "force_overwrite": True,
         "demand_file_list_text": "",

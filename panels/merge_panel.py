@@ -193,6 +193,7 @@ class MergePanel(BasePanel):
             "merge_mode", "relative_base_folder", "output_path",
             "preamble_text", "ending_text",
             "code_header_line", "code_footer_line",
+            "section_prefix", "section_suffix", "section_min_digits",
             "open_after_done", "force_overwrite", "normalize_text_newlines",
             "record_file_mtime", "show_actual_path",
         }
@@ -241,6 +242,9 @@ class MergePanel(BasePanel):
                 output_file=output, exclusions=exclusions,
                 preamble_text=cfg["preamble_text"], ending_text=cfg["ending_text"],
                 code_header_line=header, code_footer_line=footer,
+                section_prefix=cfg["section_prefix"],
+                section_suffix=cfg["section_suffix"],
+                section_min_digits=cfg["section_min_digits"],
                 log_func=self.log, progress_func=self.progress,
                 normalize_text_newlines=cfg["normalize_text_newlines"],
                 record_file_mtime=cfg["record_file_mtime"],

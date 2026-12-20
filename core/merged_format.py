@@ -5,7 +5,10 @@
 import re
 from datetime import datetime
 
-from core.constants import CODE_FOOTER_LINE, CODE_HEADER_LINE, MERGE_MODES
+from core.constants import (
+    CODE_FOOTER_LINE, CODE_HEADER_LINE, MERGE_MODES,
+    FILE_SECTION_PREFIX, FILE_SECTION_SUFFIX, FILE_SECTION_MIN_DIGITS,
+)
 
 
 STRUCTURAL_NEWLINE = "\r\n"
@@ -46,15 +49,112 @@ def validate_markers(start_marker, end_marker):
 
 
 
+def _common_right_suffix(labels):
+    """只比较固定文字右端，不将文件序号纳入固定部分。"""
+    shortest = min(map(len, labels))
+    length = 0
+    while length < shortest:
+        character = labels[0][-length - 1]
+        if any(label[-length - 1] != character for label in labels[1:]):
+            break
+        length += 1
+    return labels[0][-length:] if length else ""
+
+
+def boundary_search_suffixes(start_label, end_label, section_suffix):
+    """三个右端依次采用共同、两两共同或各自末尾文字。
+
+    两对共同后缀等长时按开始、结束、序号的稳定顺序选择。
+    短标记使用实际末尾；空序号右侧使用空字符串，
+    其组合退化为token本身，不擅自增加文字限制。
+    """
+    labels = (start_label, end_label, section_suffix)
+    if any(type(label) is not str for label in labels):
+        raise TypeError("边界后缀必须来自三个固定字符串")
+    common = _common_right_suffix(labels)
+    if common:
+        return (common,)
+
+    pairs = ((0, 1, 2), (0, 2, 1), (1, 2, 0))
+    best = None
+    for left, right, remaining in pairs:
+        suffix = _common_right_suffix((labels[left], labels[right]))
+        if suffix and (best is None or len(suffix) > len(best[0])):
+            best = suffix, remaining
+    if best is not None:
+        suffix, remaining = best
+        return tuple(dict.fromkeys((suffix, labels[remaining][-2:])))
+    return tuple(dict.fromkeys(label[-2:] for label in labels))
+
+
+def container_boundary_fragments(token, start_label, end_label, section_suffix):
+    """生成与解析消费同一组合；固定容器包尾另行保护。"""
+    suffixes = boundary_search_suffixes(
+        start_label, end_label, section_suffix,
+    )
+    return tuple(dict.fromkeys((
+        *(suffix + token for suffix in suffixes),
+        CONTAINER_END_PREFIX + token,
+    )))
+
+
+def _section_label_matches(label, prefix, suffix, minimum_digits):
+    matched = re.fullmatch(
+        re.escape(prefix) + r"([0-9]+)" + re.escape(suffix), label,
+    )
+    if matched is None:
+        return False
+    digits = matched.group(1)
+    significant = digits.lstrip("0")
+    return bool(significant) and digits == significant.zfill(minimum_digits)
+
+
+def validate_container_settings(
+    start_label, end_label, section_prefix, section_suffix, section_min_digits,
+):
+    """固定文字、序号格式和三种结构行必须能明确区分。"""
+    validate_markers(start_label, end_label)
+    for name, label in (
+        ("序号左侧文字", section_prefix),
+        ("序号右侧文字", section_suffix),
+    ):
+        if type(label) is not str or "\r" in label or "\n" in label:
+            raise OutputSettingsError(f"{name}必须是单行字符串，可以留空")
+    if type(section_min_digits) is not int or section_min_digits < 1:
+        raise OutputSettingsError("序号最小位数必须是大于等于1的整数")
+
+    for name, label in (
+        ("开始标记", start_label),
+        ("结束标记", end_label),
+        ("容器包尾", CONTAINER_END_PREFIX),
+    ):
+        if _section_label_matches(
+            label, section_prefix, section_suffix, section_min_digits,
+        ):
+            raise OutputSettingsError(f"文件序号格式会与{name}形成相同结构行")
+    if start_label == CONTAINER_END_PREFIX or end_label == CONTAINER_END_PREFIX:
+        raise OutputSettingsError("开始或结束标记不能与容器包尾前缀相同")
+
+
+def file_section_label(index, prefix, suffix, minimum_digits):
+    """实际编号从1连续增长；最小位数只补零，不截断较大编号。"""
+    if type(index) is not int or index < 1:
+        raise ValueError("文件节号必须是正整数")
+    return prefix + str(index).zfill(minimum_digits) + suffix
+
+
 def validate_output_settings(section_name, settings):
     """显式错误不能被默认合并静默替代。"""
     if not isinstance(settings, dict):
         raise OutputSettingsError(f"配置 {section_name} 必须是对象；原文件未修改。")
     try:
         if section_name == "merge":
-            validate_markers(
+            validate_container_settings(
                 settings.get("code_header_line", CODE_HEADER_LINE),
                 settings.get("code_footer_line", CODE_FOOTER_LINE),
+                settings.get("section_prefix", FILE_SECTION_PREFIX),
+                settings.get("section_suffix", FILE_SECTION_SUFFIX),
+                settings.get("section_min_digits", FILE_SECTION_MIN_DIGITS),
             )
 
         switches = ["normalize_text_newlines"]
@@ -91,15 +191,25 @@ def container_marker_lines(token, start_label, end_label):
     )
 
 
-def encode_container_declaration(token, start_label, end_label):
+def encode_container_declaration(
+    token, start_label, end_label, *,
+    section_prefix, section_suffix, section_min_digits,
+):
     import json
 
     container_marker_lines(token, start_label, end_label)
+    validate_container_settings(
+        start_label, end_label,
+        section_prefix, section_suffix, section_min_digits,
+    )
     return CONTAINER_PREFIX + json.dumps(
         {
             "token": token,
             "start_label": start_label,
             "end_label": end_label,
+            "section_prefix": section_prefix,
+            "section_suffix": section_suffix,
+            "section_min_digits": section_min_digits,
         },
         ensure_ascii=False, separators=(",", ":"), allow_nan=False,
     )
@@ -133,18 +243,25 @@ def decode_container_declaration(line):
         )
     except json.JSONDecodeError as error:
         raise ValueError(f"合并容器声明无法解析：{error}") from error
-    if (
-        type(value) is not dict
-        or set(value) != {"token", "start_label", "end_label"}
-    ):
+    fields = (
+        "token", "start_label", "end_label",
+        "section_prefix", "section_suffix", "section_min_digits",
+    )
+    if type(value) is not dict or set(value) != set(fields):
         raise ValueError(
-            "合并容器声明必须且只能包含token、start_label、end_label；"
-            "不接受带version字段的旧声明"
+            "合并容器声明必须且只能包含token、start_label、end_label、"
+            "section_prefix、section_suffix、section_min_digits；"
+            "旧三字段声明及带version字段的声明不再读取，请重新合并"
         )
     container_marker_lines(
         value["token"], value["start_label"], value["end_label"],
     )
-    return value["token"], value["start_label"], value["end_label"]
+    validate_container_settings(
+        value["start_label"], value["end_label"],
+        value["section_prefix"], value["section_suffix"],
+        value["section_min_digits"],
+    )
+    return tuple(value[field] for field in fields)
 
 
 
@@ -298,11 +415,23 @@ def parse_merge_blocks(full_text):
     # 导入解码通常已经消费UTF-8 BOM；粘贴的文件头允许一个BOM。
     if declaration.startswith("\ufeff"):
         declaration = declaration[1:]
-    token, start_label, end_label = decode_container_declaration(declaration)
+    (
+        token, start_label, end_label,
+        section_prefix, section_suffix, section_min_digits,
+    ) = decode_container_declaration(declaration)
     start_marker, end_marker, container_end = container_marker_lines(
         token, start_label, end_label,
     )
-    section = re.compile(r"---第([0-9]+)个文件---" + re.escape(token))
+    section = re.compile(
+        re.escape(section_prefix) + r"([0-9]+)"
+        + re.escape(section_suffix) + re.escape(token)
+    )
+    fragments = container_boundary_fragments(
+        token, start_label, end_label, section_suffix,
+    )
+
+    def has_boundary_fragment(line):
+        return any(fragment in line for fragment in fragments)
     blocks = []
     state = "SEEK_SECTION"
     section_number = None
@@ -324,11 +453,17 @@ def parse_merge_blocks(full_text):
                 continue
             matched = section.fullmatch(line)
             if matched is not None:
-                if int(matched.group(1)) != len(blocks) + 1:
-                    raise ValueError(f"合并容器第 {number} 行：文件编号不连续")
+                expected_section = file_section_label(
+                    len(blocks) + 1,
+                    section_prefix, section_suffix, section_min_digits,
+                ) + token
+                if line != expected_section:
+                    raise ValueError(
+                        f"合并容器第 {number} 行：文件编号不连续或不符合声明的最小位数"
+                    )
                 section_number = number
                 state = "EXPECT_PATH"
-            elif token in line:
+            elif has_boundary_fragment(line):
                 raise ValueError(f"合并容器第 {number} 行：本层结构标识出现在非法位置")
             continue
 
@@ -338,15 +473,15 @@ def parse_merge_blocks(full_text):
                     f"合并容器第 {number} 行缺少有效完整路径；"
                     f"文件节头位于第 {section_number} 行"
                 )
-            if token in line:
-                raise ValueError("合并容器路径与本层标识冲突")
+            if has_boundary_fragment(line):
+                raise ValueError("合并容器路径与本层标识组合冲突")
             path = line
             state = "EXPECT_TIME_OR_START"
             continue
 
         if state == "EXPECT_TIME_OR_START" and line.startswith(CONTENT_REFERENCE_PREFIX):
-            if source_seen or token in line:
-                raise ValueError("正文引用记录不能携带来源说明或与本层标识冲突")
+            if source_seen or has_boundary_fragment(line):
+                raise ValueError("正文引用记录不能携带来源说明或与本层标识组合冲突")
             reference_index, body = decode_content_reference(line, blocks)
             blocks.append(MergeBlock(
                 path, body, reference_index=reference_index,
@@ -358,8 +493,8 @@ def parse_merge_blocks(full_text):
             continue
 
         if state == "EXPECT_TIME_OR_START" and line.startswith(SOURCE_PREFIX):
-            if source_seen or token in line:
-                raise ValueError("附加来源说明重复或与本层标识冲突")
+            if source_seen or has_boundary_fragment(line):
+                raise ValueError("附加来源说明重复或与本层标识组合冲突")
             validate_source_line(line)
             source_seen = True
             continue

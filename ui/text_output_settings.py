@@ -105,18 +105,33 @@ UTF-32标记拒绝；无BOM不猜UTF-16。
 拆分“指定文件夹”模式按名义映射位置相对基准匹配；
 “原位还原”模式按实际绝对位置尾部匹配。
 
-合并容器第一行ZIPATCH_MERGED声明是本层边界权威，
-声明必须且只能包含token、start_label、end_label，不包含版本字段。
-只支持两位字母数字标识和可读首尾标签。
-两位标识有3844种组合，节头、开始和结束行直接追加标识，
-不附加空格或方括号。
-标识检查全部已获取正文、路径、结构、时间及附加文本；
-冲突则更换标识，不重新获取来源。
-全部候选均冲突时明确停止，不生成边界有歧义的成果。
-带version字段、32位长标识及其他旧外层格式不再作为拆分输入；
-不自动转换或回退解析。
-开始／结束设置只属于合并生成标签；
-拆分没有旧标记设置或参数，直接读取来源第一行。
+合并容器第一行ZIPATCH_MERGED声明是本层格式权威，
+必须且只能包含token、start_label、end_label、
+section_prefix、section_suffix、section_min_digits，不包含版本字段。
+开始和结束标记分别填写完整单行字符串，符号和文字均自由设置。
+文件节头由序号左侧文字、自动序号、序号右侧文字和token组成。
+最小位数1产生1、2、10；最小位数4产生0001、0002、0010；
+较大编号自然增长，不截断，实际编号从1连续生成。
+开始／结束标记非空且不同；序号左右文字可以留空，
+三种结构行不得产生相同完整标记。
+
+两位字母数字标识仍有3844种组合，不附加空格或方括号。
+避撞先取开始、结束及序号右侧文字的最长共同后缀；
+没有三者共同后缀时，取共同后缀最长的一对，
+另一个取末尾最多两个字符；等长时按开始、结束、序号顺序选择。
+两两也没有共同后缀时，各取末尾最多两个字符。
+这些固定文字与token组合后检查，不因单独token出现在正文而拒绝。
+短文字使用实际字符；序号右侧留空会退化为单独token检查。
+固定包尾ZIPATCH_MERGED_END:与token的组合也必须避撞。
+正文、路径、结构、时间及附加文本都参与组合检查，
+正文跨暂存读取块的组合同样检查，不重新获取来源。
+全部组合均冲突时停止，请调整标记末尾或缩小范围，
+不丢弃正常文件来伪造被动失败。
+
+旧三字段声明、带version字段及其他旧外层格式不再读取；
+需要拆分的旧成果应重新合并，不自动转换或回退解析。
+设置只控制之后的合并，拆分完全按来源声明的标记和序号格式解析，
+不使用当前页面设置，也不接受错误补零或不连续编号。
 声明后的本层节头、开始、结束和包尾使用同一标识。
 不搜索正文中的声明，不递归拆开嵌套容器。
 正文中的旧声明、旧标记、version文字及嵌套材料原样保留，
@@ -298,92 +313,255 @@ if_exists固定跳过继续保持，不与授权拒绝混同。
 
 
 class OutputFormatDraftSession(TextDraftSession):
-    """首尾标签同次接受，设置失败不留下部分配置。"""
+    """全部标记和序号格式同次接受，失败保留当前窗口草稿。"""
 
-    def __init__(self, dialog, commits, config, widgets, page):
+    def __init__(
+        self, dialog, commits, config, widgets, page,
+        digits_variable, sequence_variables,
+    ):
         super().__init__(dialog, commits, config, widgets)
         self.page = page
-        self.baseline = {
-            field: widget.get("1.0", "end-1c")
-            for field, widget in widgets.items()
-        }
+        self.digits_variable = digits_variable
+        self.sequence_variables = sequence_variables
+        self.baseline = self.values()
 
     def values(self):
-        return {
+        values = {
             field: self.commits.read_text(widget, preserve_trailing_newlines=True)
             for field, widget in self.widgets.items()
         }
+        values.update(
+            (field, variable.get())
+            for field, variable in self.sequence_variables.items()
+        )
+        raw = self.digits_variable.get().strip()
+        if not raw or any(character not in "0123456789" for character in raw):
+            raise OutputSettingsError("序号最小位数请填写大于等于1的整数")
+        try:
+            digits = int(raw)
+        except ValueError as error:
+            raise OutputSettingsError("序号最小位数无法转换为有效整数") from error
+        if digits < 1:
+            raise OutputSettingsError("序号最小位数必须大于等于1")
+        values["section_min_digits"] = digits
+        return values
 
     def accept(self, values):
         try:
             validate_output_settings(self.page, {**self.config, **values})
         except OutputSettingsError as error:
-            safe_show_error("首尾标记未保存", str(error), self.dialog)
+            safe_show_error("容器标记未保存", str(error), self.dialog)
             return False
         return super().accept(values)
 
+    def _save(self, *, close_after):
+        try:
+            return super()._save(close_after=close_after)
+        except OutputSettingsError as error:
+            safe_show_error("容器标记未保存", str(error), self.dialog)
+            return False
+
+    def prepare_close(self):
+        try:
+            return super().prepare_close()
+        except OutputSettingsError as error:
+            safe_show_error(
+                "容器标记尚未接受",
+                str(error) + "\n请修正后保存，或点击取消放弃当前草稿。",
+                self.dialog,
+            )
+            return False
+
 
 def edit_output_format_settings(parent, commits, config, page):
-    """只编辑合并首尾标签；拆分不提供标识设置入口。"""
+    """序号作为完整一行呈现；全部设置仍由同一草稿会话接受。"""
     if page != "merge":
-        raise ValueError("首尾标记设置只适用于合并页面")
+        raise ValueError("容器标记设置只适用于合并页面")
     if config is not commits.manager.config_data[page]:
-        raise ValueError("首尾标记设置必须编辑合并页面的正式配置")
+        raise ValueError("容器标记设置必须编辑合并页面的正式配置")
 
-    page_title = "文本代码合并"
-    setting_title = "容器标记"
-    definitions = (
-        ("code_header_line", "开始标记（单行）"),
-        ("code_footer_line", "结束标记（单行）"),
-    )
-    boundary_notice = (
-        "开始／结束文字只作可读标签；两位动态标识自动避撞并写入第一行声明。"
-        "标签必须非空、单行且不同。\n"
-    )
     dialog = tk.Toplevel(parent)
-    dialog.title(f"{page_title} - {setting_title}")
+    dialog.title("文本代码合并 - 容器标记")
     dialog.configure(bg=THEME["bg"])
     dialog.transient(parent)
     take_modal_control(dialog)
-    center_window(dialog, 1000, 540)
-    tk.Label(
-        dialog,
-        text=f"当前只编辑“{page_title}”，不会修改另一个功能页。\n"
-             + boundary_notice
-             + "忽略及正文失败项只列成果末尾名单，不生成文件块。\n"
-             + "自动换行只改变显示；清空、导入和收藏回填只改变草稿。"
-             "应用：联合保存但不关闭；保存：成功后关闭；"
-             "取消：放弃未应用的修改。收藏管理独立保存。",
-        bg=THEME["bg"], fg=THEME["fg_label"],
-        font=THEME["font_main"],
-        justify="left", anchor="w", wraplength=950,
-    ).pack(fill="x", padx=16, pady=(12, 4))
-    row = styled_frame(dialog)
-    row.pack(side="bottom", fill="x", padx=16, pady=12)
+    center_window(dialog, 1000, 520)
+    dialog.minsize(900, 460)
+
+    # 底部先分配，保证窗口缩小时保存和取消入口仍完整可见。
+    actions = styled_frame(dialog)
+    actions.pack(side="bottom", fill="x", padx=16, pady=12)
     body = styled_frame(dialog)
-    body.pack(fill="both", expand=True, padx=16)
-    body.grid_columnconfigure(0, weight=1)
+    body.pack(fill="both", expand=True, padx=16, pady=(12, 0))
+
+    tk.Label(
+        body,
+        text="文件序号是一个完整标记：左侧文字＋自动编号＋右侧文字。"
+             "开始和结束标记分别填写完整单行文字。\n"
+             "动态token由程序自动追加；下面的预览不包含token。"
+             "所有输入仅修改草稿，点击应用或保存后才生效。",
+        bg=THEME["bg"], fg=THEME["fg_label"],
+        font=THEME["font_main"], anchor="w", justify="left",
+        wraplength=950,
+    ).pack(fill="x", pady=(0, 12))
+
+    sequence = tk.LabelFrame(
+        body, text=" 文件序号标记（整体设置） ",
+        bg=THEME["bg"], fg=THEME["fg_label"],
+        font=THEME["font_title"], padx=10, pady=8,
+    )
+    sequence.pack(fill="x", pady=(0, 12))
+    sequence.grid_columnconfigure(0, weight=1)
+    sequence.grid_columnconfigure(2, weight=1)
+
+    for column, label in enumerate((
+        "序号左侧文字", "数字最小位数", "序号右侧文字",
+    )):
+        tk.Label(
+            sequence, text=label,
+            bg=THEME["bg"], fg=THEME["fg_label"],
+            font=THEME["font_main"], anchor="w",
+        ).grid(
+            row=0, column=column, sticky="w",
+            padx=(0, 10) if column < 2 else 0, pady=(0, 4),
+        )
+
+    sequence_variables = {
+        field: tk.StringVar(master=dialog, value=config[field])
+        for field in ("section_prefix", "section_suffix")
+    }
+    digits_variable = tk.StringVar(
+        master=dialog, value=str(config["section_min_digits"]),
+    )
+    for column, variable in (
+        (0, sequence_variables["section_prefix"]),
+        (1, digits_variable),
+        (2, sequence_variables["section_suffix"]),
+    ):
+        tk.Entry(
+            sequence, textvariable=variable,
+            width=8 if column == 1 else 1,
+            justify=("right", "center", "left")[column],
+            bg=THEME["bg_input"], fg=THEME["fg"],
+            insertbackground=THEME["fg"],
+            font=THEME["font_main"], relief="solid", bd=1,
+        ).grid(
+            row=1, column=column,
+            sticky="ew" if column != 1 else "w",
+            padx=(0, 10) if column < 2 else 0,
+            ipady=3,
+        )
+
+    preview = tk.StringVar(master=dialog)
+    tk.Label(
+        sequence, textvariable=preview,
+        bg=THEME["bg"], fg=THEME["accent"],
+        font=THEME["font_main"], anchor="w", justify="left",
+        wraplength=910,
+    ).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 4))
+    tk.Label(
+        sequence,
+        text="例如位数1：1、2、10；位数4：0001、0002、0010。"
+             "实际编号从1连续增长，超出最小位数时不截断。左右文字可以留空。",
+        bg=THEME["bg"], fg=THEME["fg_dim"],
+        font=THEME["font_main"], anchor="w", justify="left",
+        wraplength=910,
+    ).grid(row=3, column=0, columnspan=3, sticky="ew")
+
+    def refresh_sequence_preview(*arguments):
+        raw = digits_variable.get().strip()
+        if not raw or any(character not in "0123456789" for character in raw):
+            preview.set("预览：请在中间填写大于等于1的数字位数。")
+            return
+        try:
+            digits = int(raw)
+        except ValueError:
+            preview.set("预览：数字位数无法转换，请检查输入。")
+            return
+        if digits < 1:
+            preview.set("预览：数字最小位数必须大于等于1。")
+            return
+        if digits > 32:
+            # 只限制预览展开，不改变正式格式允许的位数或保存资格。
+            preview.set(
+                f"预览：编号按至少{digits}位补零；"
+                "位数较大，不在窗口展开完整示例。"
+            )
+            return
+        from core.merged_format import file_section_label
+
+        prefix = sequence_variables["section_prefix"].get()
+        suffix = sequence_variables["section_suffix"].get()
+        labels = tuple(
+            file_section_label(number, prefix, suffix, digits)
+            for number in (1, 2, 10)
+        )
+        preview.set(
+            "预览：第1项「" + labels[0]
+            + "」    第2项「" + labels[1]
+            + "」    第10项「" + labels[2] + "」"
+        )
+
+    traces = tuple(
+        (variable, variable.trace_add("write", refresh_sequence_preview))
+        for variable in (
+            sequence_variables["section_prefix"],
+            digits_variable,
+            sequence_variables["section_suffix"],
+        )
+    )
+    refresh_sequence_preview()
+
+    def release_preview_traces(event):
+        if event.widget is dialog:
+            for variable, identifier in traces:
+                variable.trace_remove("write", identifier)
+
+    dialog.bind("<Destroy>", release_preview_traces, add="+")
+
     widgets = {}
-    for number, (field, label) in enumerate(definitions):
-        body.grid_rowconfigure(number, weight=1, uniform="output_format_rows")
-        input_area = styled_frame(body)
-        input_area.grid(row=number, column=0, sticky="nsew", pady=(0, 4))
-        widgets[field] = create_managed_text_box(
-            input_area, label, config[field], height=4,
-            commits=commits, favorite_key=f"{page}_{field}",
+    for field, label in (
+        ("code_header_line", "开始标记（完整单行字符串）"),
+        ("code_footer_line", "结束标记（完整单行字符串）"),
+    ):
+        area = styled_frame(body)
+        area.pack(fill="x", pady=(0, 6))
+        widget = create_managed_text_box(
+            area, label, config[field], height=1, commits=commits,
+            favorite_key=f"{page}_{field}",
             enable_favorites=True, enable_clear=True,
             enable_wrap_toggle=True, enable_import_text=True,
             preserve_trailing_newlines=True, preserve_import_newlines=True,
             wrap_config_key=f"{page}.{field}",
+            file_dialog_key=f"{page}.{field}",
         )
-    session = OutputFormatDraftSession(dialog, commits, config, widgets, page)
-    styled_button(row, "取消", session.cancel, width=10).pack(
+        # 保留原编辑器和全部工具，只压小正文的自然高度；
+        # 标记框不再吸收窗口增长空间。
+        widget.master.master.pack_configure(fill="x", expand=False)
+        widgets[field] = widget
+
+    tk.Label(
+        body,
+        text="开始和结束标记必须非空、单行且不同。"
+             "导入或收藏回填的内容仍按此规则校验。\n"
+             "序号右侧留空会降低动态token的避撞能力。"
+             "收藏独立管理；自动换行只改变显示，不允许标记包含真实换行。",
+        bg=THEME["bg"], fg=THEME["fg_dim"],
+        font=THEME["font_main"], anchor="w", justify="left",
+        wraplength=950,
+    ).pack(fill="x", pady=(4, 0))
+
+    session = OutputFormatDraftSession(
+        dialog, commits, config, widgets, page,
+        digits_variable, sequence_variables,
+    )
+    styled_button(actions, "取消", session.cancel, width=10).pack(
         side="right", padx=(8, 0),
     )
     styled_button(
-        row, "保存", session.save_and_close, width=10, accent=True,
+        actions, "保存", session.save_and_close, width=10, accent=True,
     ).pack(side="right", padx=(8, 0))
-    styled_button(row, "应用", session.apply, width=10).pack(side="right")
+    styled_button(actions, "应用", session.apply, width=10).pack(side="right")
     register_popup(dialog, session.close, prepare_close=session.prepare_close)
     parent.wait_window(dialog)
     return session.saved and not getattr(parent._root(), "_zipatch_closed", False)

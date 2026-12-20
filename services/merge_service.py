@@ -9,12 +9,15 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event
 
-from core.constants import MERGE_MODES
+from core.constants import (
+    MERGE_MODES, FILE_SECTION_PREFIX, FILE_SECTION_SUFFIX,
+    FILE_SECTION_MIN_DIGITS,
+)
 from core.file_observation import FileObservation, observe_file
 
 from core.merged_format import (
     MTIME_FORMAT, MTIME_UNAVAILABLE, STRUCTURAL_NEWLINE,
-    validate_markers,
+    validate_container_settings,
 )
 from core.rule_lists import validate_file_rules
 from core.recovery_paths import (
@@ -242,11 +245,17 @@ def write_merge_file(
     output_rules=None, match_root=None,
     enumeration_accesses=(), ignored_entries=(), show_actual_path=True,
     source_link_counts=(), progress_func=None,
+    section_prefix=FILE_SECTION_PREFIX,
+    section_suffix=FILE_SECTION_SUFFIX,
+    section_min_digits=FILE_SECTION_MIN_DIGITS,
 ):
     """消费已形成来源清单及固定输出，完整生成后才发布。"""
     if not isinstance(expected_output, FileObservation):
         raise TypeError("合并容器必须消费固定输出FileObservation")
-    validate_markers(code_header_line, code_footer_line)
+    validate_container_settings(
+        code_header_line, code_footer_line,
+        section_prefix, section_suffix, section_min_digits,
+    )
 
     for name, value in (
         ("标准化换行", normalize_text_newlines),
@@ -523,6 +532,9 @@ def write_merge_file(
     with MergedContainer(
         code_header_line, code_footer_line,
         preamble=preamble, ending=ending,
+        section_prefix=section_prefix,
+        section_suffix=section_suffix,
+        section_min_digits=section_min_digits,
     ) as container:
         collect_blocks(container)
         # 尾部名单属于本层说明，不生成源码块；在固定动态标识前加入，
@@ -633,6 +645,9 @@ def merge_files(
     log_func=None, *, normalize_text_newlines=False, record_file_mtime=True,
     output_rules=None, select_source_links=None, authorize_merge_scope=None,
     show_actual_path=True, progress_func=None,
+    section_prefix=FILE_SECTION_PREFIX,
+    section_suffix=FILE_SECTION_SUFFIX,
+    section_min_digits=FILE_SECTION_MIN_DIGITS,
 ):
     """全部源目录共用一次节点决定、名称枚举及成果发布。
 
@@ -658,7 +673,10 @@ def merge_files(
         exclusions, PreparedExclusions,
     ):
         raise TypeError("目录合并必须消费正式排除名单")
-    validate_markers(code_header_line, code_footer_line)
+    validate_container_settings(
+        code_header_line, code_footer_line,
+        section_prefix, section_suffix, section_min_digits,
+    )
     if normalize_text_newlines:
         validate_file_rules(output_rules)
 
@@ -806,6 +824,9 @@ def merge_files(
         show_actual_path=show_actual_path,
         source_link_counts=count_link_nodes(traversal.selected_nodes),
         progress_func=progress_func,
+        section_prefix=section_prefix,
+        section_suffix=section_suffix,
+        section_min_digits=section_min_digits,
     )
     _log_completed(result, "合并", log_func)
     return result

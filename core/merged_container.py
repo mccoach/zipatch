@@ -6,15 +6,19 @@
 正文暂存超过内存阈值后转磁盘；退出时关闭自身暂存。
 """
 
+import re
 import secrets
 from tempfile import SpooledTemporaryFile
 
-from core.constants import FILE_SECTION_START_TEMPLATE
+from core.constants import (
+    FILE_SECTION_PREFIX, FILE_SECTION_SUFFIX, FILE_SECTION_MIN_DIGITS,
+)
 from core.merged_format import (
-    MTIME_PREFIX, STRUCTURAL_NEWLINE,
-    container_marker_lines, encode_container_declaration,
-    encode_content_reference, encode_source_line, encode_structure_line,
-    validate_markers,
+    CONTAINER_END_PREFIX, MTIME_PREFIX, STRUCTURAL_NEWLINE,
+    boundary_search_suffixes, container_marker_lines,
+    encode_container_declaration, encode_content_reference,
+    encode_source_line, encode_structure_line, file_section_label,
+    validate_container_settings,
 )
 
 
@@ -26,12 +30,23 @@ TOKEN_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 class MergedContainer:
     """一次收集、一份正文暂存；封装标识固定后不再接受新材料。"""
 
-    def __init__(self, start_label, end_label, *, preamble="", ending=""):
-        validate_markers(start_label, end_label)
+    def __init__(
+        self, start_label, end_label, *, preamble="", ending="",
+        section_prefix=FILE_SECTION_PREFIX,
+        section_suffix=FILE_SECTION_SUFFIX,
+        section_min_digits=FILE_SECTION_MIN_DIGITS,
+    ):
+        validate_container_settings(
+            start_label, end_label,
+            section_prefix, section_suffix, section_min_digits,
+        )
         if type(preamble) is not str or type(ending) is not str:
             raise TypeError("容器附加文本必须是字符串")
         self.start_label = start_label
         self.end_label = end_label
+        self.section_prefix = section_prefix
+        self.section_suffix = section_suffix
+        self.section_min_digits = section_min_digits
         self.preamble = preamble
         self.ending = ending
         self._stream = SpooledTemporaryFile(
@@ -99,30 +114,43 @@ class MergedContainer:
         ))
 
     def _used_tokens(self):
-        """一次收集全部两位冲突，不为每个候选重新扫描正文。
+        """一次扫描固定后缀与两位token组合，不排除单独token。
 
-        独立说明字段分别检查；暂存流按原有连续布局检查，
-        包括读取块边界及相邻正文记录之间的组合。
-        不重新获取来源，不将不同说明字段拼成新的冲突。
+        三种可配置标记共用后缀规则，固定包尾另行保护。
+        正文暂存按块读取并保留足够边界，避免漏掉跨块组合；
+        独立说明字段不互相拼接，也不重新获取来源文件。
         """
+        suffixes = tuple(dict.fromkeys((
+            *boundary_search_suffixes(
+                self.start_label, self.end_label, self.section_suffix,
+            ),
+            CONTAINER_END_PREFIX,
+        )))
+        alternatives = "|".join(
+            re.escape(suffix)
+            for suffix in sorted(suffixes, key=len, reverse=True)
+        )
+        # 前瞻允许重叠匹配；同时收集所有候选冲突，
+        # 不为每个token重新扫描全部正文。
+        pattern = re.compile(
+            r"(?=(?:" + alternatives + r")([0-9A-Za-z]{2}))"
+        )
+        carry_length = max(map(len, suffixes)) + 1
         used = set()
-        alphabet = frozenset(TOKEN_ALPHABET)
 
-        def collect(text, previous=""):
-            for character in text:
-                if previous in alphabet and character in alphabet:
-                    used.add(previous + character)
-                previous = character
-            return previous
+        def collect(text):
+            used.update(match.group(1) for match in pattern.finditer(text))
 
         for text in (
-            self.start_label, self.end_label, self.preamble, self.ending,
+            self.start_label, self.end_label,
+            self.section_prefix, self.section_suffix,
+            self.preamble, self.ending,
         ):
             collect(text)
         for path, structure, mtime, _, _, source, reference in self._records:
             for text in (
-                path, structure or "", mtime or "", source or "",
-                reference or "",
+                path, structure or "", mtime or "",
+                source or "", reference or "",
             ):
                 collect(text)
 
@@ -133,7 +161,9 @@ class MergedContainer:
             chunk = self._stream.read(READ_CHARACTERS)
             if not chunk:
                 return used
-            previous = collect(chunk, previous)
+            combined = previous + chunk
+            collect(combined)
+            previous = combined[-carry_length:]
 
     def _fix_token(self):
         if self._closed:
@@ -158,8 +188,9 @@ class MergedContainer:
                 self._token = candidate
                 return candidate
         raise ValueError(
-            "全部3844种两位容器标识均与内容冲突；"
-            "本次未取得安全边界，请缩小合并范围后重新生成"
+            "全部3844种两位容器标识的固定标记组合均与内容冲突；"
+            "本次未取得安全边界。请调整容器标记的末尾文字"
+            "或缩小合并范围后重新生成"
         )
 
     def text_chunks(self):
@@ -170,14 +201,19 @@ class MergedContainer:
         )
         yield encode_container_declaration(
             token, self.start_label, self.end_label,
+            section_prefix=self.section_prefix,
+            section_suffix=self.section_suffix,
+            section_min_digits=self.section_min_digits,
         ) + STRUCTURAL_NEWLINE
         yield self.preamble
         for number, (
             path, structure, mtime, offset, length, source, reference,
         ) in enumerate(self._records, 1):
             yield (
-                FILE_SECTION_START_TEMPLATE.format(index=number)
-                + token + STRUCTURAL_NEWLINE
+                file_section_label(
+                    number, self.section_prefix,
+                    self.section_suffix, self.section_min_digits,
+                ) + token + STRUCTURAL_NEWLINE
             )
             yield path + STRUCTURAL_NEWLINE
             if reference is not None:
