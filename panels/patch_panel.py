@@ -279,7 +279,6 @@ class PatchPanel(PatchInteraction, BasePanel):
         result = None
         try:
             try:
-                self.commits.metrics["business_starts"] += 1
                 result = self.run_preview(cfg)
             except (OSError, ValueError) as error:
                 self.preview_failure(error, cfg)
@@ -428,7 +427,6 @@ class PatchPanel(PatchInteraction, BasePanel):
         preview = None
         try:
             try:
-                self.commits.metrics["business_starts"] += 1
                 preview = self.run_preview(cfg)
             except (OSError, ValueError) as error:
                 self.preview_failure(error, cfg)
@@ -457,7 +455,6 @@ class PatchPanel(PatchInteraction, BasePanel):
 
             try:
                 self.set_status("正在执行修改包...")
-                self.commits.metrics["business_starts"] += 1
                 result = apply_patch(preview)
             except (OSError, ValueError) as error:
                 title = publication_failure_title(error) or "执行失败"

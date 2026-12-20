@@ -16,7 +16,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from time import perf_counter
 
 from core.constants import DEFAULT_CONFIG
 from core.favorite_order import order_favorites
@@ -515,15 +514,7 @@ class ConfigSaveManager:
         self._batch_original_fields = {}
         self._batch_original_pending = False
         self._batch_original_session_pending = False
-        self.metrics = {
-            "save_requests": 0,
-            "json_generations": 0,
-            "write_attempts": 0,
-            "successful_replaces": 0,
-            "json_seconds": 0.0,
-            "compare_seconds": 0.0,
-            "publication_seconds": 0.0,
-        }
+
         self._saved_snapshot = None if needs_write else self._serialize()
         self.last_result = SaveResult(SaveStatus.UNCHANGED)
 
@@ -602,22 +593,17 @@ class ConfigSaveManager:
         return True
 
     def _serialize(self):
-        start = perf_counter()
-        snapshot = json.dumps(
+        return json.dumps(
             self.config_data,
             ensure_ascii=False,
             sort_keys=True,
             indent=2,
         )
-        self.metrics["json_generations"] += 1
-        self.metrics["json_seconds"] += perf_counter() - start
-        return snapshot
 
     def _write_snapshot(self, snapshot):
         """固定目标、目录及完整bytes消费唯一发布，清理故障进入保存结果。"""
         content = snapshot.encode("utf-8")
-        self.metrics["write_attempts"] += 1
-        start = perf_counter()
+
         artifact = None
         publication = None
         directory_results = []
@@ -647,24 +633,20 @@ class ConfigSaveManager:
         except (OSError, ValueError) as error:
             failure = error
         finally:
-            try:
-                if artifact is not None:
-                    if artifact._lifecycle in ("attempted", "completed"):
-                        # 程序异常不能恢复旧快照的免写资格。
-                        self.required_write = True
-                        self._pending = True
-                    try:
-                        cleanup_content_artifact(artifact)
-                    except (OSError, ValueError) as cleanup_error:
-                        # 保存仍通过SaveResult交付明确可处理失败。
-                        # 既有业务错误保留，清理错误作为同一次失败的附注。
-                        if failure is None:
-                            failure = cleanup_error
-                            phase = "自有配置成果退出清理"
-                        else:
-                            failure.add_note(str(cleanup_error))
-            finally:
-                self.metrics["publication_seconds"] += perf_counter() - start
+            if artifact is not None:
+                if artifact._lifecycle in ("attempted", "completed"):
+                    # 程序异常不能恢复旧快照的免写资格。
+                    self.required_write = True
+                    self._pending = True
+                try:
+                    cleanup_content_artifact(artifact)
+                except (OSError, ValueError) as cleanup_error:
+                    # 主失败与清理失败属于同次保存，不能丢失其中之一。
+                    if failure is None:
+                        failure = cleanup_error
+                        phase = "自有配置成果退出清理"
+                    else:
+                        failure.add_note(str(cleanup_error))
 
         if failure is not None:
             self.last_save_error = failure
@@ -675,8 +657,7 @@ class ConfigSaveManager:
                 tuple(directory_results), phase,
             )
 
-        if publication.mechanism == "atomic_replace":
-            self.metrics["successful_replaces"] += 1
+
         self._saved_snapshot = snapshot
         self.required_write = False
         self._pending = False
@@ -689,7 +670,6 @@ class ConfigSaveManager:
 
     def save(self, include_session=False):
 
-        self.metrics["save_requests"] += 1
         if self._batch_aborted:
             raise RuntimeError("异常批次尚未恢复，禁止保存半完成配置。")
 
@@ -713,9 +693,7 @@ class ConfigSaveManager:
             return self.last_result
 
         snapshot = self._serialize()
-        start = perf_counter()
         same = snapshot == self._saved_snapshot
-        self.metrics["compare_seconds"] += perf_counter() - start
 
         if same and not self.required_write:
             self._pending = False

@@ -8,9 +8,7 @@ from pathlib import Path
 from tkinter import filedialog
 
 from core.constants import THEME
-from core.paths import (
-    build_output_path, get_available_renamed_path, get_initial_dir_from_path,
-)
+from core.paths import get_available_renamed_path, get_initial_dir_from_path
 from ui.message_dialogs import safe_show_error
 from ui.window_manager import center_window, register_popup, unregister_popup
 from ui.entry_history import EntryHistoryPlugin
@@ -150,37 +148,6 @@ def browse_folder(
     if selected:
         remember_file_dialog_directory(commits, key, selected)
     return selected
-
-
-def browse_open_file(var, title="选择文件", filetypes=None, parent=None):
-    current = var.get().strip()
-    return filedialog.askopenfilename(
-        title=title,
-        initialdir=get_initial_dir_from_path(current),
-        initialfile=Path(current).name if current else None,
-        filetypes=filetypes or [("Text Documents", "*.txt"), ("All Files", "*.*")],
-        parent=parent,
-    )
-
-
-def open_output_file(output_folder_var, output_filename_var, parent):
-    folder = output_folder_var.get().strip()
-    name = output_filename_var.get().strip()
-    if not folder or not name:
-        safe_show_error("打开失败", "输出文件夹或输出文件名为空。", parent)
-        return
-    from core.recovery_paths import checked_chain
-    try:
-        path, chain = checked_chain(
-            build_output_path(folder, name), include_observation=True,
-        )
-        if chain[-1][1] != "file":
-            safe_show_error("打开失败", f"成果普通文件不存在：\n{path}", parent)
-            return
-    except (OSError, ValueError) as error:
-        safe_show_error("打开失败", str(error), parent)
-        return
-    open_path_with_default_app(path, parent)
 
 
 def _accept_option(commits, config, field, variable, command, parent):

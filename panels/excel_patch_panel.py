@@ -259,7 +259,6 @@ class ExcelPatchPanel(PatchInteraction, BasePanel):
         }
         self.set_status("正在准备Excel任务...")
         self.log("用户启动：" + ("Excel信息修改" if task == "patch" else "Excel整本恢复"))
-        self.commits.metrics["business_starts"] += 1
         self.running["after"] = self.after(50, self.poll)
 
     def poll(self):

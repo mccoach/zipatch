@@ -233,7 +233,6 @@ class MergePanel(BasePanel):
             mode_label = labels[mode]
             self.set_status(f"正在合并：{mode_label}...")
             self.log(f"用户启动：合并（{mode_label}）")
-            self.commits.metrics["business_starts"] += 1
             result = merge_files(
                 mode=mode,
                 relative_base_folder=cfg["relative_base_folder"],

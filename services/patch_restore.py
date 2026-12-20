@@ -6,7 +6,7 @@ import uuid
 
 from core.content_publication import ContentPublicationResult
 from core.fixed_content_execution import FixedContentExecution
-from core.filesystem_changes import FilesystemChangeResult
+from core.filesystem_report import filesystem_step_lines
 from core.file_observation import observe_file, TreeObservation
 from core.recovery_execution import RecoveryExecution, RecoveryExecutionError
 from core.recovery_protection import RecoveryEvidence
@@ -27,23 +27,6 @@ class BackupRestoreExecutionError(OSError):
         self.result = executor.execution_result
         self.auxiliary_result = executor.auxiliary_result
         super().__init__(executor.failure_message(error))
-
-
-def _step_description(receipt):
-    if isinstance(receipt, ContentPublicationResult):
-        return (
-            f"- {receipt.target}；机制={receipt.mechanism}；"
-            f"阶段={receipt.phase}；改变发起={receipt.mutation_attempted}；"
-            f"正文完成={receipt.content_completed}；正常完成={receipt.succeeded}；"
-            f"应急={receipt.emergency_path}",
-        )
-    if isinstance(receipt, FilesystemChangeResult):
-        return (
-            f"- {receipt.target}；动作={receipt.kind}；"
-            f"阶段={receipt.phase}；改变发起={receipt.attempted}；"
-            f"正常完成={receipt.succeeded}",
-        )
-    raise TypeError("恢复报告必须消费正式工作结果")
 
 
 class BackupRestoreExecutor:
@@ -316,13 +299,13 @@ class BackupRestoreExecutor:
                 f"恢复核心已通过全部最终检查：{self.execution_result.succeeded}"
             )
             for receipt in self.execution_result.results:
-                lines.extend(_step_description(receipt))
+                lines.extend(filesystem_step_lines(receipt))
             if self.execution_result.rebuilt_files:
                 lines.append("以下文件已独立重建，不保证原硬链接关系：")
                 lines.extend(map(str, self.execution_result.rebuilt_files))
         if self.auxiliary_result is not None:
             lines.append("【独立恢复日志结果】")
-            lines.extend(_step_description(self.auxiliary_result))
+            lines.extend(filesystem_step_lines(self.auxiliary_result))
         if self.rollback_report:
             lines.extend(("", "【失败处理结果】", self.rollback_report))
         lines.extend((

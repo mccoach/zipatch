@@ -5,13 +5,6 @@
 from ui.source_scope import select_source_tree
 
 
-LINK_GROUPS = (
-    ("file_hardlink", "文件硬链接"),
-    ("file_symlink", "文件软链接"),
-    ("directory_symlink", "文件夹软链接"),
-    ("junction", "文件夹联接（Junction）"),
-)
-
 
 def make_patch_scope_authorizer(parent, commits):
     def authorize(nodes, root):

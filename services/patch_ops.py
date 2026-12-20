@@ -7,10 +7,6 @@ CONTENT_OPS = {
     "replace_between",
 }
 
-REPLACE_OPS = {
-    "replace_exact",
-    "replace_between",
-}
 
 DUAL_PATH_OPS = {
     "rename_file",
@@ -21,17 +17,6 @@ DUAL_PATH_OPS = {
     "copy_dir",
 }
 
-NON_CONTENT_OPS = {
-    "delete_file",
-    "delete_dir",
-    "rename_file",
-    "move_file",
-    "copy_file",
-    "rename_dir",
-    "move_dir",
-    "copy_dir",
-    "create_dir",
-}
 
 OP_ALLOWED_HEAD_PARAMS = {
     "write_file": {"id", "if_exists"},

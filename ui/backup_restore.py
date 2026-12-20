@@ -132,7 +132,6 @@ def run_backup_restore(panel, config, *, execute):
             try:
                 panel.set_status("正在准备备份还原预演...")
                 panel.log("用户启动：备份还原 - 预演并还原" if execute else "用户启动：备份还原 - 仅预演")
-                panel.commits.metrics["business_starts"] += 1
                 from ui.restore_scope import make_recovery_selector
 
                 preview = _prepare_preview(
@@ -165,7 +164,6 @@ def run_backup_restore(panel, config, *, execute):
                     return
 
                 panel.set_status("正在执行本次备份还原方案...")
-                panel.commits.metrics["business_starts"] += 1
                 result = apply_backup_restore(preview)
             except (OSError, ValueError) as error:
                 if preview is not None:

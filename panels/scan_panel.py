@@ -114,7 +114,6 @@ class ScanPanel(BasePanel):
 
             self.set_status("正在执行全景扫描...")
             self.log("用户启动：路径全景扫描")
-            self.commits.metrics["business_starts"] += 1
             from ui.source_scope import make_source_node_selector
 
             result = panoramic_scan(

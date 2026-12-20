@@ -3,7 +3,6 @@
 """扫描的已授权实体范围；名义位置与实际访问路线分别保留。"""
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from core.exclusion_rules import PreparedExclusions
 from core.file_observation import observe_accessed_file, recheck_file
@@ -30,38 +29,6 @@ class ScanSourceScope:
     @property
     def dir_count(self):
         return max(0, len(self.directories) - 1)
-
-
-def describe_scan_access(access):
-    lines = [
-        f"名义位置：{access.nominal_path}",
-        f"实际位置：{access.actual_path}",
-        f"类型：{access.kind}",
-    ]
-    for definition in (
-        *access.followed_links,
-        *((access.entry_link,) if access.entry_link is not None else ()),
-    ):
-        lines.extend((
-            f"链接入口：{definition.entry_path}",
-            f"链接类型：{definition.kind}",
-            f"实际原定义：{definition.raw_target!r}",
-            f"相对定义：{definition.relative}",
-            f"直接引用位置：{definition.direct_target}",
-        ))
-    return "\n".join(lines)
-
-
-def require_scan_authorization(authorize, title, description):
-    if authorize is None:
-        raise ValueError("扫描链接范围尚未授权。\n" + description)
-    if not callable(authorize):
-        raise TypeError("扫描授权必须可调用")
-    decision = authorize(title, description)
-    if type(decision) is not bool:
-        raise TypeError("扫描授权必须返回布尔值")
-    if not decision:
-        raise ValueError("扫描授权已取消")
 
 
 def prepare_scan_scope(
@@ -173,10 +140,3 @@ def recheck_scan_scope(scope):
             raise ValueError(f"固定扫描文件元信息变化：{observed.path}")
 
 
-def scan_display_path(scope, actual):
-    """只用于源根自身的直接映射；文件展示消费各自名义访问事实。"""
-    if scope.root_access is None:
-        raise ValueError("未授权根没有可映射的后代")
-    return scope.root_access.nominal_path / Path(actual).relative_to(
-        scope.root_access.actual_path,
-    )

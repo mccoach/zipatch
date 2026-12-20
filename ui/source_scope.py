@@ -14,7 +14,12 @@ from ui.theme import styled_button, styled_frame
 from ui.window_manager import (
     center_window, register_popup, take_modal_control, unregister_popup,
 )
-from ui.work_scope import LINK_LABELS
+LINK_LABELS = {
+    "file_hardlink": "文件硬链接",
+    "file_symlink": "文件软链接",
+    "directory_symlink": "文件夹软链接",
+    "junction": "文件夹联接（Junction）",
+}
 
 
 def select_source_tree(

@@ -361,7 +361,6 @@ class RestorePanel(BasePanel):
                 if cfg is None:
                     return
                 self.set_status("正在完整准备拆分预演...")
-                self.commits.metrics["business_starts"] += 1
                 task = self.prepare_task(cfg)
                 report = self.result_section(
                     "拆分预演", format_split_preview(task.plan), cfg,
@@ -386,7 +385,6 @@ class RestorePanel(BasePanel):
                     self.set_status("拆分已取消，任务已作废")
                     return
                 self.set_status("正在执行固定拆分任务...")
-                self.commits.metrics["business_starts"] += 1
                 result = task.execute(self.log)
                 self.last_backup_root = result.backup_root
                 self.present_result(result, cfg, report)

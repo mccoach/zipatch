@@ -48,8 +48,7 @@ class SourceEnumeration:
 
     def __init__(self):
         self._directories = {}
-        self.directory_reads = 0
-        self.entry_attribute_reads = 0
+
 
     def entries(self, folder, *, check_cancel=None):
         if check_cancel is not None and not callable(check_cancel):
@@ -79,7 +78,6 @@ class SourceEnumeration:
         if check_cancel is not None:
             check_cancel()
         self._directories[key] = (_revision(finished), members)
-        self.directory_reads += 1
         return members
 
     def attributes(self, members, number):
@@ -92,7 +90,6 @@ class SourceEnumeration:
             checked_chain(path.parent)
             attributes = path.lstat()
             members[number] = (name, spelling, attributes)
-            self.entry_attribute_reads += 1
         return attributes
     def recheck(self):
         """选择交互的新边界只比较原快照，不再次枚举接受新成员。"""

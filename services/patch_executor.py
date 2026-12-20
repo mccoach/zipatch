@@ -27,7 +27,6 @@ from core.filesystem_changes import (
     prepare_tree_copy, prepare_tree_removal,
 )
 from core.name_moves import (
-    NativeNameMoveResult,
     execute_observed_name_move, prepare_observed_name_move,
 )
 from core.path_validation import normalize_rel_path
@@ -39,6 +38,7 @@ from core.text_io import decode_text_bytes
 from core.text_locations import TextSnapshot
 from core.time_utils import now_stamp
 from core.result_text import render_result_lines, render_result_text
+from core.filesystem_report import filesystem_step_lines
 from core.task_observation import TaskObservationState
 from core.fixed_task_execution import FixedTaskExecution, FixedTaskWork
 from services.patch_backup import resolve_backup_base_dir
@@ -1040,28 +1040,12 @@ class PatchExecutor:
             )
         lines.append("【实际工作步骤】")
         for receipt in self.results:
-            if isinstance(receipt, ContentPublicationResult):
-                lines.extend((
-                    f"- {receipt.target}；机制={receipt.mechanism}；阶段={receipt.phase}；"
-                    f"改变发起={receipt.mutation_attempted}；替换={receipt.replacement}",
-                    f"  正文确认={receipt.content_completed}；必要确认={receipt.confirmation_completed}；"
-                    f"应急={receipt.emergency_state}；位置={receipt.emergency_path}",
-                ))
-            else:
-                lines.append(
-                    f"- {receipt.target}；改变发起={receipt.attempted}；"
-                    f"正常完成={receipt.succeeded}；阶段={receipt.phase}"
-                )
-                if isinstance(receipt, NativeNameMoveResult):
-                    lines.append(f"  来源：{receipt.source}")
+            lines.extend(filesystem_step_lines(receipt))
         if not self.results:
             lines.append("没有正式工作步骤记录；不能据此证明整个磁盘未变。")
         lines.append("【独立辅助输出】")
-        lines.extend(
-            f"- {receipt.target}；正文确认={receipt.content_completed}；"
-            f"替换={receipt.replacement}；正常完成={receipt.succeeded}"
-            for receipt in self.auxiliary_results
-        )
+        for receipt in self.auxiliary_results:
+            lines.extend(filesystem_step_lines(receipt))
         if self.fact_error is not None:
             lines.append(f"不确定事实补充也未保存：{self.fact_error}")
         lines.extend((

@@ -2,7 +2,6 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
-from time import perf_counter
 
 from core.config import SaveResult, SaveStatus
 from core.merged_format import OutputSettingsError, validate_output_settings
@@ -65,7 +64,6 @@ class EditorBinding:
         )
 
     def commit(self, prepared_text=None):
-        self.controller.metrics["editor_accept_calls"] += 1
         if self.destroyed or self._suspend_depth:
             return False
         if prepared_text is not None:
@@ -171,12 +169,7 @@ class ConfigCommitController:
         # 每字段只保留当前配置结果；不累积草稿历史。
         self.rule_results = {}
         self.operation_depth = 0
-        self.metrics = {
-            "editor_accept_calls": 0,
-            "text_reads": 0,
-            "text_read_seconds": 0.0,
-            "business_starts": 0,
-        }
+
 
     def prepare_rule(self, config, field, kind, text=None, *, semantics="standard"):
         """只分析请求正文；类别及分析语义相同才复用结果。"""
@@ -262,7 +255,6 @@ class ConfigCommitController:
                 histories = self.manager.config_data["entry_history"]
                 maximum = self.manager.config_data["settings"]["entry_history_max_items"]
                 for editor in pending:
-                    self.metrics["editor_accept_calls"] += 1
                     value = values[editor.field]
                     if editor.history_key and value:
                         history = [value] + [
@@ -333,15 +325,10 @@ class ConfigCommitController:
         return self.finish(binding.widget.winfo_toplevel())
 
     def read_text(self, widget, *, preserve_trailing_newlines=False):
-        """观测一次读取；规则草稿保留物理行，普通文本语义不变。"""
-        start = perf_counter()
-        self.metrics["text_reads"] += 1
-        try:
-            if preserve_trailing_newlines:
-                return widget.get("1.0", "end-1c")
-            return get_text_value(widget)
-        finally:
-            self.metrics["text_read_seconds"] += perf_counter() - start
+        """精确用途只移除Tk哨兵；普通文本沿用原接受规则。"""
+        if preserve_trailing_newlines:
+            return widget.get("1.0", "end-1c")
+        return get_text_value(widget)
 
     def prepare_business(self, page, fields=None, parent=None):
         """先接受并固定必要参数，再检查保存；失败不返回执行参数。"""

@@ -61,14 +61,6 @@ DISPLAY_FONT_FIELDS = (
 XL_CELL_TYPE_ALL_VALIDATION = -4174
 
 
-def excel_1004(error):
-    details = getattr(error, "excepinfo", None)
-    return (
-        getattr(error, "hresult", None) == EXCEL_1004
-        or isinstance(details, tuple) and len(details) >= 6
-        and details[5] == EXCEL_1004
-    )
-
 
 def split_rectangle(rectangle):
     """固定几何分割，不以当前内容边界裁剪用户范围。"""
@@ -465,11 +457,6 @@ class ExcelSheetReader(ExcelNativeSession):
             ),
         })
 
-    def _formula_cell(self, choice, cell, row, column):
-        has_formula = cell.HasFormula
-        return self._formula_record(
-            choice, has_formula, cell.Formula2, row, column,
-        )
 
     def _cells(self, choice, sheet, scope, options, check_cancel, *, obtained):
         """公式正文、常量和当前结果分别授权，消费同次原生返回。
@@ -757,35 +744,6 @@ class ExcelSheetReader(ExcelNativeSession):
             tuple(results[key] for key in sorted(results)),
         )
 
-    def _theme(self, obj):
-        """保留主题原值或明确COM失败，不从错误码猜直接颜色。
-
-        ThemeColor是可选主题信息；失败状态只属于该字段。
-        多格或多字符段失败不提供统一资格，由所属分区继续细分。
-        其他属性失败及程序缺陷不进入本字段的部分阅读政策。
-        """
-        try:
-            return obj.ThemeColor
-        except self.com_error as error:
-            hresult = getattr(error, "hresult", None)
-            detail = getattr(error, "excepinfo", None)
-            scode = (
-                detail[5]
-                if isinstance(detail, (tuple, list)) and len(detail) >= 6
-                else None
-            )
-            if any(
-                value is not None and type(value) is not int
-                for value in (hresult, scode)
-            ):
-                raise TypeError("ThemeColor原生错误码没有返回整数或空值") from error
-            return {
-                "status": "读取失败",
-                "error_type": "com_error",
-                "HRESULT": hresult,
-                "SCODE": scode,
-            }
-
     def _fields(self, obj, names):
         """原属性逐字段记录；调用失败不取消其他独立字段。"""
         capture = ContextCapture(self, self._read_check_cancel)
@@ -844,13 +802,6 @@ class ExcelSheetReader(ExcelNativeSession):
         result = {path[0]: known[path] for path in required}
         strict_json(result)
         return result
-
-    def _mixed(self, definition):
-        if type(definition) is dict:
-            return any(self._mixed(value) for value in definition.values())
-        if type(definition) in (list, tuple):
-            return any(self._mixed(value) for value in definition)
-        return definition is None
 
     def _characters(self, owner, start, length=None):
         """读取参数化Characters属性，返回对象明确包装后再读子属性。

@@ -169,7 +169,6 @@ class VbaMergePanel(BasePanel):
                     "请先结束输入。等待响应不等于已经确认编辑状态。"
                 )
 
-            self.commits.metrics["business_starts"] += 1
             self._running["after"] = self.after(50, self._poll)
             startup_completed = True
         except (OSError, ValueError) as error:
@@ -225,9 +224,7 @@ class VbaMergePanel(BasePanel):
         running["after"] = None
         completed = False
         try:
-            # 任务决定和结果仍须轮询；关闭的进度通道不存在，不再排空队列。
-            if running["diagnostics"] is not None:
-                running["diagnostics"].drain()
+            # 这里只轮询业务决定和结果，进度直接交给全局通道。
             try:
                 requested = running["requests"].get_nowait()
             except Empty:
@@ -318,7 +315,7 @@ class VbaMergePanel(BasePanel):
                         "交互归还及STA释放见本次退出记录。"
                     )
                     if running["diagnostics"] is not None:
-                        running["diagnostics"].finish(
+                        running["diagnostics"](
                             "用户已取消，后台已经退出；"
                             "资源归还见本次退出记录。"
                         )
@@ -330,7 +327,7 @@ class VbaMergePanel(BasePanel):
                 # 完整错误属于运行诊断，不随进度机制关闭而丢失。
                 self.log("Excel阅读任务失败，后台已经退出：\n" + detail)
                 if running["diagnostics"] is not None:
-                    running["diagnostics"].finish(
+                    running["diagnostics"](
                         "任务失败，后台已经退出；完整诊断见运行日志。"
                     )
                 if not isinstance(
@@ -349,7 +346,7 @@ class VbaMergePanel(BasePanel):
                 )
                 return
             if running["diagnostics"] is not None:
-                running["diagnostics"].finish(
+                running["diagnostics"](
                     "任务正常结束；成果已发布：" + result.output_file
                 )
             assessment = result.assessment

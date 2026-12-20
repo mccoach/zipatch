@@ -14,6 +14,7 @@ from pathlib import Path
 
 from core.constants import SKIPPED_LOG_FILENAME
 from core.content_publication import ContentPublicationResult
+from core.filesystem_report import filesystem_step_lines
 from core.file_observation import (
     FileObservation, ObjectIdentity, observe_accessed_file,
     observe_file, observe_tree, recheck_file,
@@ -163,33 +164,13 @@ class RestoreExecutionError(OSError):
             "【真实工作步骤】",
         ]
         for receipt in result.results:
-            if isinstance(receipt, ContentPublicationResult):
-                lines.extend((
-                    f"- {receipt.target}；机制={receipt.mechanism}；"
-                    f"阶段={receipt.phase}；改变已发起={receipt.mutation_attempted}；"
-                    f"名称替换={receipt.replacement}",
-                    f"  正文确认={receipt.content_completed}；"
-                    f"必要确认={receipt.confirmation_completed}；"
-                    f"应急={receipt.emergency_state}；"
-                    f"位置={receipt.emergency_path or '不适用'}",
-                ))
-            else:
-                lines.append(
-                    f"- {receipt.target}；动作={receipt.kind}；"
-                    f"改变已发起={receipt.attempted}；"
-                    f"正常完成={receipt.succeeded}；阶段={receipt.phase}"
-                )
+            lines.extend(filesystem_step_lines(receipt))
         if not result.results:
             lines.append("无正式工作步骤；不能据此证明整个磁盘未变。")
         if result.log_result is not None:
-            receipt = result.log_result
-            lines.extend((
-                "【独立辅助日志】",
-                f"{receipt.target}；机制={receipt.mechanism}；"
-                f"阶段={receipt.phase}；改变已发起={receipt.mutation_attempted}；"
-                f"正常完成={receipt.succeeded}；应急={receipt.emergency_path}",
-                "辅助日志失败不表示前序工作未执行。",
-            ))
+            lines.append("【独立辅助日志】")
+            lines.extend(filesystem_step_lines(result.log_result))
+            lines.append("辅助日志失败不表示前序工作未执行。")
         pending = tuple(
             member.target for member in task.plan.entries
             if member.target not in result.completed_entries

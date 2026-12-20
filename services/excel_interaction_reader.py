@@ -8,7 +8,6 @@
 不重试、不访问Designer、OLE实体或绑定目标正文。
 """
 
-import math
 
 from core.excel_sheet_export import strict_json
 from core.excel_read_values import read_quantity, represent_read_value
@@ -50,23 +49,6 @@ FORM_LABELS = {
     0: "按钮", 1: "复选框", 2: "下拉框",
     6: "列表框", 7: "单选按钮", 8: "滚动条", 9: "微调按钮",
 }
-
-
-def _quantity(raw, description):
-    """只派生循环数量；业务字段仍保存原生类型和值。"""
-    if type(raw) is int and raw >= 0:
-        return raw
-    if (
-        type(raw) is float and math.isfinite(raw)
-        and raw >= 0 and raw.is_integer()
-    ):
-        return int(raw)
-    raise ValueError(description + "不是明确有限非负整数值")
-
-
-def collection_count(collection):
-    return _quantity(collection.Count, "交互对象集合数量")
-
 
 
 def read_sheet_interaction(
