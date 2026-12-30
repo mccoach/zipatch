@@ -49,9 +49,16 @@ def diagnostic_step(report, label):
             else:
                 # completed区分本步骤失败与外层异常期间的正常清理。
                 error_type, error, trace = sys.exc_info()
+                from services.excel_failure import ExcelReadRangeRejected
+
                 if isinstance(error, ExcelTaskCancelled):
                     report(
                         f"已取消：{label}；耗时{elapsed:.3f}秒\n{error}"
+                    )
+                elif isinstance(error, ExcelReadRangeRejected):
+                    report(
+                        f"范围不适用，已停止：{label}；"
+                        f"耗时{elapsed:.3f}秒\n{error}"
                     )
                 else:
                     detail = (

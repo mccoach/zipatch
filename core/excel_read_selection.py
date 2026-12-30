@@ -73,10 +73,18 @@ def validate_excel_read_decision(catalog, decision):
     )
     for number, expression in ranges.items():
         choice = sheet_choices[number]
-        parse_sheet_scope(
-            expression, row_count=choice.row_count,
-            column_count=choice.column_count,
-        )
+        try:
+            parse_sheet_scope(
+                expression, row_count=choice.row_count,
+                column_count=choice.column_count,
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"工作表“{choice.name}”的范围填写不正确。\n"
+                f"当前输入：{expression!r}\n\n{error}\n\n"
+                "请关闭此提示，修改该工作表右侧的范围输入框，"
+                "再点击“读取并导出”；本次尚未开始正文读取。"
+            ) from error
     selected_components = frozenset(decision.components)
     return ExcelReadDecision(
         tuple(

@@ -305,8 +305,25 @@ class VbaMergePanel(BasePanel):
             completed = True
             failure = running["future"].exception()
             if failure is not None:
-                from services.excel_failure import ExcelTaskCancelled
+                from services.excel_failure import (
+                    ExcelReadRangeRejected, ExcelTaskCancelled,
+                )
 
+                if isinstance(failure, ExcelReadRangeRejected):
+                    title = "未导出：指定范围没有有效交集"
+                    self.log(
+                        title + "\n" + str(failure)
+                        + "\n后台已真实退出；交互恢复及STA释放"
+                        "见本次退出记录。"
+                    )
+                    if running["diagnostics"] is not None:
+                        running["diagnostics"](
+                            "范围不适用，本次未发布新成果；"
+                            "请重新扫描并调整选择。"
+                        )
+                    self.app.status_var.set(title)
+                    safe_show_info(title, str(failure), self.root)
+                    return
                 if isinstance(failure, ExcelTaskCancelled):
                     self.log(
                         "Excel导出已取消，后台已真实退出。\n"

@@ -51,7 +51,13 @@ class SheetRectangle:
         if any(type(value) is not int or value < 1 for value in values):
             raise ValueError("区域坐标必须是正整数")
         if self.first_row > self.last_row or self.first_column > self.last_column:
-            raise ValueError("区域起点必须位于终点之前")
+            raise ValueError(
+                "区域起点必须位于终点之前：行号和列号都应从小到大。\n"
+                "【范围填写办法】\n"
+                "例如10:1应改为1:10，F:A应改为A:F，"
+                "F10:A1应改为A1:F10。"
+                "留白则使用Excel UsedRange。"
+            )
 
     @property
     def cell_count(self):
@@ -202,7 +208,13 @@ def parse_sheet_scope(
         character.isspace() and character != " "
         for character in expression
     ):
-        raise ValueError("区域只允许半角空格或半角逗号分隔")
+        raise ValueError(
+            "范围中不能使用Tab、换行或全角空格。\n"
+            "【范围填写办法】\n"
+            "多个范围用半角逗号或普通空格分隔，"
+            "例如A1:F10,H1:H10或A1:F10 H1:H10；"
+            "不要每个范围另起一行。留白使用UsedRange。"
+        )
     cleaned = expression.strip(" ")
     if not cleaned:
         return SheetScope(
@@ -213,7 +225,12 @@ def parse_sheet_scope(
     cleaned = re.sub(r" *: *", ":", cleaned)
     groups = cleaned.split(",")
     if any(not group.strip(" ") for group in groups):
-        raise ValueError("逗号之间必须具有有效区域")
+        raise ValueError(
+            "逗号前后缺少范围，不能连续使用逗号或以逗号开头、结尾。\n"
+            "【范围填写办法】\n"
+            "例如A1:F10,,H1:H10应改为A1:F10,H1:H10；"
+            "只读一个范围可填A1:F10，留白使用UsedRange。"
+        )
     tokens = tuple(
         token for group in groups for token in group.split(" ") if token
     )
@@ -231,10 +248,26 @@ def parse_sheet_scope(
             else:
                 endpoints = token.split(":")
                 if len(endpoints) not in (1, 2):
-                    raise ValueError(f"区域语法无效：{token}")
+                    raise ValueError(
+                        f"范围写法不正确：{token!r}\n"
+                        "【范围填写办法】\n"
+                        "单格A1；矩形A1:F10；整行1:10；整列A:F；"
+                        "多个范围A1:F10,H1:H10。\n"
+                        "使用半角冒号，不用短横线、中文冒号、"
+                        "工作表名称、公式或通配符；行号从1开始。"
+                        "留白使用UsedRange。"
+                    )
                 cells = tuple(_CELL.fullmatch(value) for value in endpoints)
                 if any(value is None for value in cells):
-                    raise ValueError(f"区域语法无效：{token}")
+                    raise ValueError(
+                        f"范围写法不正确：{token!r}\n"
+                        "【范围填写办法】\n"
+                        "单格A1；矩形A1:F10；整行1:10；整列A:F；"
+                        "多个范围A1:F10,H1:H10。\n"
+                        "使用半角冒号，不用短横线、中文冒号、"
+                        "工作表名称、公式或通配符；行号从1开始。"
+                        "留白使用UsedRange。"
+                    )
                 first = cells[0]
                 last = cells[-1]
                 rectangle = SheetRectangle(
@@ -242,7 +275,15 @@ def parse_sheet_scope(
                     int(last.group(2)), column_number(last.group(1)),
                 )
         if rectangle.last_row > row_count or rectangle.last_column > column_count:
-            raise ValueError(f"区域越出当前工作表：{token}")
+            raise ValueError(
+                f"范围越出当前工作表：{token!r}。\n"
+                f"本表最多{row_count}行，最后一列为"
+                f"{column_label(column_count)}（第{column_count}列）。\n"
+                "【范围填写办法】\n"
+                "将终点缩小到本表上限以内；"
+                "例如A1或1:1均为合法写法。"
+                "实际导出还须与UsedRange相交，留白使用UsedRange。"
+            )
         rectangles.append(rectangle)
     return SheetScope(
         union_rectangles(rectangles), row_count, column_count,

@@ -18,6 +18,14 @@ class ExcelTaskCancelled(Exception):
     """
 
 
+class ExcelReadRangeRejected(ValueError):
+    """指定范围没有有效交集，正常停止导出，不属于程序故障。
+
+    不表示全部来源未曾读取，也不表示资源归还已经成功。
+    设置恢复或清理失败仍由原保障机制单独报告。
+    """
+
+
 class ExcelSettingsRestoreError(OSError):
     """恢复失败仍阻断成功；业务失败在主要文字中直接可见。"""
 

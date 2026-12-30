@@ -25,6 +25,7 @@ from core.excel_sheet_export import (
 )
 from services.excel_native_session import ExcelNativeSession
 from services.excel_read_diagnostics import diagnostic_step
+from services.excel_failure import ExcelReadRangeRejected
 from services.excel_interaction_reader import read_sheet_interaction
 from core.excel_read_values import (
     is_native_read_object, read_quantity, represent_read_value,
@@ -415,9 +416,15 @@ class ExcelSheetReader(ExcelNativeSession):
         elif report is not None:
             report(message)
         if not selected.rectangles:
-            raise ValueError(
-                f"{choice.name}：指定范围与UsedRange没有交集，"
-                "请调整范围或取消本表选择；未开始本表内容读取。"
+            raise ExcelReadRangeRejected(
+                f"工作表：{choice.name}\n"
+                f"指定范围：{expression}\n"
+                f"实际使用范围（UsedRange）：{used.expression}\n\n"
+                "指定范围与实际使用范围没有交集，没有可导出的范围。\n"
+                f"请留白使用实际范围，或填写其中的部分，例如"
+                f"{used.expression}；不需要该表可取消勾选。\n\n"
+                "本次未发布新成果，原输出文件保留。"
+                "请重新扫描并调整选择，不需要修改工作簿内容。"
             )
         return selected
 
